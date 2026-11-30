@@ -97,7 +97,7 @@ tungstenite = { version = "^0.29", default-features = false, optional = true }
 qubit-web-macros = { version = "^0.3", path = "macros" }
 qubit-json = { version = "^0.12", optional = true }
 qubit-budget = { version = "^0.10", features = ["json"], optional = true }
-qubit-config = { version = "^0.15", default-features = false, optional = true }
+qubit-config = { version = "^0.16", path = "../rs-config", default-features = false, optional = true }
 
 [dev-dependencies]
 futures-util = "^0.3"
