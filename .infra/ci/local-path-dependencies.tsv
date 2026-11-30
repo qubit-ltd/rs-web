@@ -1,2 +1,4 @@
 # relative git root<TAB>repository URL<TAB>commit
 ../rs-config	https://github.com/qubit-ltd/rs-config	d3238f9efafc82ee43fef5d4bae129ca9c4def88
+../rs-value	https://github.com/qubit-ltd/rs-value	d594b41926777497bb194e1f19c2fe546648c01e
+../rs-datatype	https://github.com/qubit-ltd/rs-datatype	d536eca31db43939bde8ce0ec3503fcb5daa237f
