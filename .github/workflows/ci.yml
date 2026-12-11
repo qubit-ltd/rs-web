@@ -18,4 +18,4 @@ concurrency:
 
 jobs:
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8
