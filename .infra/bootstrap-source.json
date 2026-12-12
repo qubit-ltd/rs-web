@@ -38,6 +38,10 @@
       "executable": true,
       "sha256": "d7a5d93c2bbda5405323d99391a34e45b49d8821d8808af3c4a25b8cfc79ff77"
     },
+    ".infra/bin/rust-style-review.sh": {
+      "executable": true,
+      "sha256": "2c1edb2b164286560e5cc6bc67ebffab94d8baba6f26ff99bfcac1f044e0b8a4"
+    },
     ".infra/bin/style-analyze.sh": {
       "executable": true,
       "sha256": "4513262dde94ebae330cf2537047918fb82ffd0ca601da330aae830f484529c6"
@@ -52,7 +56,7 @@
     },
     ".infra/bootstrap-check.py": {
       "executable": true,
-      "sha256": "3a7100044b18e00b2d92835c2a874fede98f0c1d909893f1959b2ff9ff0347a9"
+      "sha256": "b36f0e6731ac15ad6fa25f6cc8141f7e5fbd90254cba304339859ba4155bbaa9"
     },
     ".infra/bootstrap.sh": {
       "executable": true,
@@ -106,6 +110,10 @@
       "executable": false,
       "sha256": "f5e83d591d01c513ea201b5724a40826acbde6793b881cd83822a0e80b869e30"
     },
+    ".infra/lib/rs_infra_style_bootstrap.py": {
+      "executable": false,
+      "sha256": "ed4176b92e3e81af04806a2e818784904b5d8921a3242ff19c524c96e865986a"
+    },
     ".infra/lib/style_analyze.py": {
       "executable": true,
       "sha256": "dd9cf2fd7e0071ea6520eacc0e915916f90b605603748c5d25c45c1e5776eb17"
@@ -131,8 +139,8 @@
       "sha256": "a7160a147ff272b32b7c80dc2d613783ec1b18cb78f0c81406212ff9d993f2c6"
     }
   },
-  "package_sha256": "a20d394b95f0148e90b893b626dc2a5fdb7917e3bb19cf6738889007898b21be",
+  "package_sha256": "2d541144be0d94e8c19d12c9e9a565b31f384122db87baa9e979f329dbe67db1",
   "schema": 1,
   "source_repository": "https://github.com/qubit-ltd/rs-infra-tools.git",
-  "source_revision": "db14d0251a021ca62f5f37c8bb08715e41d21721"
+  "source_revision": "cdc279822c3c6fee3bedaf406dda4f380863d528"
 }
