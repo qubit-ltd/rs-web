@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
@@ -66,7 +65,7 @@ async fn test_writer_close_preserves_frame_drops_pending_data_and_times_out_with
         shutdown: shutdown.clone(),
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(25),
@@ -147,7 +146,7 @@ async fn test_writer_clean_shutdown_does_not_report_failure() {
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
         shutdown,
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -218,7 +217,7 @@ async fn test_writer_close_ack_timeout_does_not_report_failure() {
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
         shutdown,
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(20),
@@ -254,7 +253,7 @@ async fn test_writer_close_ack_timeout_does_not_report_failure() {
 #[tokio::test(start_paused = true)]
 async fn test_pending_ready_times_out_after_one_idle_window_without_external_close() {
     let pending = Arc::new(Notify::new());
-    let polls = Arc::new(AtomicUsize::new(0));
+    let polls = Arc::new(Atomic::<usize>::new(0));
     assert_pending_send_times_out_after_one_idle_window(
         PendingReady {
             pending_ready: pending.clone(),
@@ -281,12 +280,12 @@ async fn test_writer_close_send_obeys_shared_deadline_when_sink_blocks() {
     let queue = WsSendQueue::new(1, 128);
     queue.try_send(Message::Close(None)).expect("Close should be queued");
     let pending_flush = Arc::new(Notify::new());
-    let flush_polls = Arc::new(AtomicUsize::new(0));
+    let flush_polls = Arc::new(Atomic::<usize>::new(0));
     let lifecycle = SessionLifecycle {
         shutdown: CancellationToken::new(),
         server_shutdown: CancellationToken::new(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(25),
@@ -353,7 +352,7 @@ async fn test_writer_pending_send_shutdown_releases_resources() {
         .try_send(Message::binary(vec![1; 128]))
         .expect("message should be queued");
     let pending_flush = Arc::new(Notify::new());
-    let flush_polls = Arc::new(AtomicUsize::new(0));
+    let flush_polls = Arc::new(Atomic::<usize>::new(0));
     let sink = PendingSend {
         pending_flush: pending_flush.clone(),
         flush_polls: flush_polls.clone(),
@@ -365,7 +364,7 @@ async fn test_writer_pending_send_shutdown_releases_resources() {
         shutdown: shutdown.clone(),
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline,
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -389,7 +388,7 @@ async fn test_writer_pending_send_shutdown_releases_resources() {
     timeout(Duration::from_secs(1), pending_flush.notified())
         .await
         .expect("actual writer send must reach pending poll_flush");
-    assert!(flush_polls.load(Ordering::SeqCst) > 0);
+    assert!(flush_polls.load_seq_cst() > 0);
     shutdown.cancel();
     let queue = timeout(Duration::from_secs(2), writer)
         .await

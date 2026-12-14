@@ -14,8 +14,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::Router;
@@ -38,7 +37,7 @@ type RegisteredCheckpoint = Arc<Mutex<Option<oneshot::Sender<usize>>>>;
 type WebSocketTestState = (
     WsUpgradePolicy,
     ServerContext,
-    Arc<AtomicBool>,
+    Arc<Atomic<bool>>,
     Arc<Mutex<Option<oneshot::Sender<()>>>>,
 );
 type DelayedUpgradeChannels = (
@@ -620,7 +619,7 @@ async fn test_aborting_serve_releases_managed_websocket() {
     .unwrap();
     let context = server.context();
     let policy = WsUpgradePolicy::new();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let (ready_tx, ready_rx) = oneshot::channel();
     let ready = Arc::new(Mutex::new(Some(ready_tx)));
     async fn upgrade(
@@ -629,10 +628,10 @@ async fn test_aborting_serve_releases_managed_websocket() {
         ws: WebSocketUpgrade,
     ) -> Response {
         policy.on_upgrade(ws, &headers, context, move |mut session| async move {
-            struct DropFlag(Arc<AtomicBool>);
+            struct DropFlag(Arc<Atomic<bool>>);
             impl Drop for DropFlag {
                 fn drop(&mut self) {
-                    self.0.store(true, Ordering::SeqCst);
+                    self.0.store_seq_cst(true);
                 }
             }
             let _drop_flag = DropFlag(dropped);
@@ -685,7 +684,7 @@ async fn test_aborting_serve_releases_managed_websocket() {
         let _ = timeout(Duration::from_millis(250), read_server_frame(&mut client)).await;
     }
     let cleanup = timeout(Duration::from_secs(1), async {
-        while context.active_sessions() != 0 || !dropped.load(Ordering::SeqCst) {
+        while context.active_sessions() != 0 || !dropped.load_seq_cst() {
             yield_now().await;
         }
     })

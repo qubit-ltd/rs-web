@@ -10,7 +10,7 @@
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU16;
+use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -543,7 +543,7 @@ impl WsUpgradePolicy {
                     let resources = Arc::new(super::internal::SessionResources::new(permit, session_guard));
                     let closed = resources.closed_token();
                     let termination = resources.termination_state();
-                    let close_code = Arc::new(AtomicU16::new(1001));
+                    let close_code = Arc::new(Atomic::new(1001_u16));
                     let close_deadline = Arc::new(Mutex::new(None));
                     let writer_lifecycle = SessionLifecycle {
                         shutdown: session_shutdown.clone(),

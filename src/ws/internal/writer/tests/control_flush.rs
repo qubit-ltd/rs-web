@@ -9,10 +9,9 @@
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Barrier;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
+use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
@@ -104,7 +103,7 @@ async fn test_writer_control_flush_error_reports_flush_once() {
         shutdown: CancellationToken::new(),
         server_shutdown: CancellationToken::new(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1000)),
+        close_code: Arc::new(Atomic::<u16>::new(1000)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -183,7 +182,7 @@ fn test_peer_close_failing_sink_accepts_frames_and_closes() {
 #[tokio::test(start_paused = true)]
 async fn test_pending_flush_times_out_after_one_idle_window_without_external_close() {
     let pending = Arc::new(Notify::new());
-    let polls = Arc::new(AtomicUsize::new(0));
+    let polls = Arc::new(Atomic::<usize>::new(0));
     assert_pending_send_times_out_after_one_idle_window(
         PendingSend {
             pending_flush: pending.clone(),
@@ -217,7 +216,7 @@ async fn test_control_flush_times_out_after_one_idle_window_despite_new_notifica
         shutdown: shutdown.clone(),
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -333,7 +332,7 @@ async fn test_writer_pending_send_peer_close_ack_does_not_cancel_session() {
         .try_send(Message::binary(vec![1; 128]))
         .expect("message should be queued");
     let pending_flush = Arc::new(Notify::new());
-    let flush_polls = Arc::new(AtomicUsize::new(0));
+    let flush_polls = Arc::new(Atomic::<usize>::new(0));
     let sink = PendingSend {
         pending_flush: pending_flush.clone(),
         flush_polls: flush_polls.clone(),
@@ -344,7 +343,7 @@ async fn test_writer_pending_send_peer_close_ack_does_not_cancel_session() {
         shutdown: shutdown.clone(),
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1000)),
+        close_code: Arc::new(Atomic::<u16>::new(1000)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -368,7 +367,7 @@ async fn test_writer_pending_send_peer_close_ack_does_not_cancel_session() {
     timeout(Duration::from_secs(1), pending_flush.notified())
         .await
         .expect("writer must reach pending send flush before peer acknowledgement");
-    assert!(flush_polls.load(Ordering::SeqCst) > 0);
+    assert!(flush_polls.load_seq_cst() > 0);
     ack_tx.send(()).expect("peer acknowledgement receiver remains alive");
     let queue = timeout(Duration::from_secs(2), writer)
         .await
