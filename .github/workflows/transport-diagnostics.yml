@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: interop/rs-web
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.100.1
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Run backpressure diagnostics
