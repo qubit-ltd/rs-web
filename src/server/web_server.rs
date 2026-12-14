@@ -5,12 +5,11 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use axum::Router;
 use axum::body::Body;
@@ -484,8 +483,8 @@ async fn serve_connection<S>(
         http1_max_buffer_bytes,
         http2_max_header_list_bytes,
     } = settings;
-    static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
-    let connection_id = crate::diagnostic::ConnectionId(NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed));
+    static NEXT_CONNECTION_ID: Atomic<u64> = Atomic::<u64>::const_new(1);
+    let connection_id = crate::diagnostic::ConnectionId(NEXT_CONNECTION_ID.relaxed().fetch_inc());
     let activity = ConnectionActivity::new();
     let service_activity = activity.clone();
     let service = service_fn(move |request: hyper::Request<hyper::body::Incoming>| {

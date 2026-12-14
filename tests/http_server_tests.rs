@@ -5,10 +5,9 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
@@ -47,14 +46,14 @@ async fn peer_address(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> String {
 
 #[tokio_test]
 async fn test_http1_buffer_budget_rejects_large_field_and_recovers() {
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let route_count = Arc::clone(&handled);
     let app = Router::new().route(
         "/health",
         get(move || {
             let handled = Arc::clone(&route_count);
             async move {
-                handled.fetch_add(1, Ordering::SeqCst);
+                handled.seq_cst().fetch_inc();
                 "ok"
             }
         }),
@@ -107,7 +106,7 @@ async fn test_http1_buffer_budget_rejects_large_field_and_recovers() {
     .await;
     assert!(String::from_utf8_lossy(&recovered).starts_with("HTTP/1.1 200"));
     assert_eq!(
-        handled.load(Ordering::SeqCst),
+        handled.load_seq_cst(),
         2,
         "oversized request must not enter the handler"
     );
@@ -343,7 +342,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
     let options = defaults.with_max_transport_connections(1).unwrap();
     let server = WebServer::bind_http(options).await.unwrap();
     let addr = server.local_addr();
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let first_handler_entered = Arc::new(Notify::new());
     let release_first_handler = Arc::new(Notify::new());
     let handled_route = handled.clone();
@@ -357,7 +356,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
                 let entered = entered_route.clone();
                 let release = release_route.clone();
                 async move {
-                    handled.fetch_add(1, Ordering::SeqCst);
+                    handled.seq_cst().fetch_inc();
                     entered.notify_one();
                     release.notified().await;
                     "released"
@@ -371,7 +370,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
                 move || {
                     let handled = handled.clone();
                     async move {
-                        handled.fetch_add(1, Ordering::SeqCst);
+                        handled.seq_cst().fetch_inc();
                         "ok"
                     }
                 }
@@ -388,7 +387,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
         .await
         .unwrap();
     first_handler_entered.notified().await;
-    assert_eq!(handled.load(Ordering::SeqCst), 1);
+    assert_eq!(handled.load_seq_cst(), 1);
 
     let mut second = TcpStream::connect(addr).await.unwrap();
     second
@@ -402,7 +401,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
             .is_err(),
         "the second request must wait while the first transport owns the permit"
     );
-    assert_eq!(handled.load(Ordering::SeqCst), 1);
+    assert_eq!(handled.load_seq_cst(), 1);
 
     release_first_handler.notify_one();
     let mut first_response = Vec::new();
@@ -416,7 +415,7 @@ async fn test_transport_connection_limit_defaults_rejects_zero_and_gates_tcp_acc
         .expect("second connection should proceed after the permit is released")
         .unwrap();
     assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200"));
-    assert_eq!(handled.load(Ordering::SeqCst), 2);
+    assert_eq!(handled.load_seq_cst(), 2);
 
     shutdown_tx.send(()).unwrap();
     assert!(task.await.unwrap().unwrap().graceful);
@@ -861,7 +860,7 @@ async fn test_transport_limit_releases_after_an_incomplete_header_times_out() {
         .unwrap();
     let server = WebServer::bind_http(options).await.unwrap();
     let addr = server.local_addr();
-    let second_handler_calls = Arc::new(AtomicUsize::new(0));
+    let second_handler_calls = Arc::new(Atomic::<usize>::new(0));
     let second_handler_entered = Arc::new(Notify::new());
     let release_second_handler = Arc::new(Notify::new());
     let calls_route = second_handler_calls.clone();
@@ -874,7 +873,7 @@ async fn test_transport_limit_releases_after_an_incomplete_header_times_out() {
             let entered = entered_route.clone();
             let release = release_route.clone();
             async move {
-                calls.fetch_add(1, Ordering::SeqCst);
+                calls.seq_cst().fetch_inc();
                 entered.notify_one();
                 release.notified().await;
                 "ok"
@@ -908,7 +907,7 @@ async fn test_transport_limit_releases_after_an_incomplete_header_times_out() {
     time::timeout(Duration::from_secs(2), second_handler_entered.notified())
         .await
         .expect("second handler should run after the first transport times out");
-    assert_eq!(second_handler_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(second_handler_calls.load_seq_cst(), 1);
     release_second_handler.notify_one();
     let mut response = String::new();
     time::timeout(Duration::from_secs(2), second.read_to_string(&mut response))
@@ -916,7 +915,7 @@ async fn test_transport_limit_releases_after_an_incomplete_header_times_out() {
         .expect("second request should finish after its handler is released")
         .unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "unexpected response: {response}");
-    assert_eq!(second_handler_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(second_handler_calls.load_seq_cst(), 1);
 
     shutdown_tx.send(()).unwrap();
     assert!(task.await.unwrap().unwrap().graceful);

@@ -7,11 +7,10 @@
 // =============================================================================
 #![cfg(feature = "tls")]
 
+use qubit_atomic::Atomic;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -162,14 +161,14 @@ async fn test_https_negotiates_h2_and_serves_complete_response() {
 
 #[tokio::test]
 async fn test_https_h2_header_list_budget_rejects_large_field_and_recovers() {
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let route_count = Arc::clone(&handled);
     let app = Router::new().route(
         "/health",
         get(move || {
             let handled = Arc::clone(&route_count);
             async move {
-                handled.fetch_add(1, Ordering::SeqCst);
+                handled.seq_cst().fetch_inc();
                 "tls-ok"
             }
         }),
@@ -203,7 +202,7 @@ async fn test_https_h2_header_list_budget_rejects_large_field_and_recovers() {
     drop(sender);
     let _ = time::timeout(Duration::from_secs(3), driver).await;
     assert_eq!(
-        handled.load(Ordering::SeqCst),
+        handled.load_seq_cst(),
         1,
         "oversized headers must not enter the handler"
     );
@@ -212,7 +211,7 @@ async fn test_https_h2_header_list_budget_rejects_large_field_and_recovers() {
     let recovered = request(&mut recovered_sender).await;
     assert_eq!(recovered.status(), hyper::StatusCode::OK);
     assert_eq!(response_body(recovered).await.as_ref(), b"tls-ok");
-    assert_eq!(handled.load(Ordering::SeqCst), 2);
+    assert_eq!(handled.load_seq_cst(), 2);
 
     let report = finish_server(shutdown, serving).await;
     assert!(report.graceful);
