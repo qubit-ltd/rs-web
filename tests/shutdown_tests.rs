@@ -5,14 +5,12 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::future::pending;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
@@ -213,7 +211,7 @@ async fn test_aborting_serve_during_normal_shutdown_preserves_shutdown_state() {
 async fn test_shutdown_waits_for_in_flight_request_and_broadcasts_cancellation() {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let request_finished = Arc::new(AtomicBool::new(false));
+    let request_finished = Arc::new(Atomic::<bool>::new(false));
     let server = WebServer::bind_http(ServerOptions::new("127.0.0.1:0".parse().unwrap()))
         .await
         .unwrap();
@@ -231,7 +229,7 @@ async fn test_shutdown_waits_for_in_flight_request_and_broadcasts_cancellation()
             async move {
                 entered.notify_one();
                 release.notified().await;
-                finished.store(true, Ordering::SeqCst);
+                finished.store_seq_cst(true);
                 "done"
             }
         }),
@@ -264,7 +262,7 @@ async fn test_shutdown_waits_for_in_flight_request_and_broadcasts_cancellation()
     );
     release.notify_one();
     assert!(client.await.unwrap().ends_with("done"));
-    assert!(request_finished.load(Ordering::SeqCst));
+    assert!(request_finished.load_seq_cst());
     assert!(service.await.unwrap().unwrap().graceful);
     assert!(cancellation.is_cancelled());
 }
@@ -489,17 +487,17 @@ async fn test_http_and_sse_share_one_shutdown_deadline() {
 
 #[tokio_test]
 async fn test_accept_shutdown_while_waiting_for_transport_permit_aborts_and_reaps_connection_task() {
-    struct SignalOnDrop(Arc<AtomicBool>);
+    struct SignalOnDrop(Arc<Atomic<bool>>);
 
     impl Drop for SignalOnDrop {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
     let entered = Arc::new(Notify::new());
-    let handler_starts = Arc::new(AtomicUsize::new(0));
-    let handler_dropped = Arc::new(AtomicBool::new(false));
+    let handler_starts = Arc::new(Atomic::<usize>::new(0));
+    let handler_dropped = Arc::new(Atomic::<bool>::new(false));
     let entered_handler = entered.clone();
     let starts_handler = handler_starts.clone();
     let dropped_handler = handler_dropped.clone();
@@ -518,7 +516,7 @@ async fn test_accept_shutdown_while_waiting_for_transport_permit_aborts_and_reap
             let dropped = dropped_handler.clone();
             async move {
                 let _drop_signal = SignalOnDrop(dropped);
-                starts.fetch_add(1, Ordering::SeqCst);
+                starts.seq_cst().fetch_inc();
                 entered.notify_one();
                 pending::<&'static str>().await
             }
@@ -540,7 +538,7 @@ async fn test_accept_shutdown_while_waiting_for_transport_permit_aborts_and_reap
         .write_all(b"GET /stuck HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .await
         .unwrap();
-    assert_eq!(handler_starts.load(Ordering::SeqCst), 1);
+    assert_eq!(handler_starts.load_seq_cst(), 1);
 
     shutdown_tx.send(()).unwrap();
     context.cancellation_token().cancelled().await;
@@ -551,17 +549,14 @@ async fn test_accept_shutdown_while_waiting_for_transport_permit_aborts_and_reap
         .unwrap();
     assert!(!report.graceful);
     assert_eq!(report.unfinished_managed_sessions, 0);
-    assert!(
-        handler_dropped.load(Ordering::SeqCst),
-        "aborted handler task must be reaped"
-    );
+    assert!(handler_dropped.load_seq_cst(), "aborted handler task must be reaped");
 }
 
-struct DropSignal(Arc<AtomicBool>);
+struct DropSignal(Arc<Atomic<bool>>);
 
 impl Drop for DropSignal {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.store_seq_cst(true);
     }
 }
 
@@ -590,7 +585,7 @@ impl Stream for PendingHttp2Body {
 async fn run_http2_shutdown_with_pending_handler() {
     let entered = Arc::new(Notify::new());
     let handler_entered = entered.clone();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let handler_dropped = dropped.clone();
     let server = WebServer::bind_http(
         ServerOptions::new("127.0.0.1:0".parse().unwrap())
@@ -638,7 +633,7 @@ async fn run_http2_shutdown_with_pending_handler() {
         .unwrap()
         .unwrap();
     assert!(
-        dropped.load(Ordering::SeqCst),
+        dropped.load_seq_cst(),
         "pending HTTP/2 handler must be dropped before serve returns"
     );
     assert!(!report.graceful);
@@ -652,7 +647,7 @@ async fn run_http2_shutdown_with_pending_handler() {
 async fn run_http2_shutdown_with_pending_body() {
     let body_polled = Arc::new(Notify::new());
     let handler_polled = body_polled.clone();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let body_dropped = dropped.clone();
     let server = WebServer::bind_http(
         ServerOptions::new("127.0.0.1:0".parse().unwrap()).with_shutdown_timeout(Duration::from_millis(80)),
@@ -709,7 +704,7 @@ async fn run_http2_shutdown_with_pending_body() {
         .unwrap()
         .unwrap();
     assert!(
-        dropped.load(Ordering::SeqCst),
+        dropped.load_seq_cst(),
         "pending HTTP/2 body must be dropped before serve returns"
     );
     assert!(!report.graceful);
@@ -723,7 +718,7 @@ async fn run_http2_shutdown_with_pending_body() {
 async fn run_http2_abort_with_pending_handler() {
     let entered = Arc::new(Notify::new());
     let handler_entered = entered.clone();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let handler_dropped = dropped.clone();
     let server = WebServer::bind_http(ServerOptions::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -763,7 +758,7 @@ async fn run_http2_abort_with_pending_handler() {
         .expect_err("serve was aborted");
     assert!(error.is_cancelled());
     timeout(Duration::from_secs(2), async {
-        while !dropped.load(Ordering::SeqCst) {
+        while !dropped.load_seq_cst() {
             tokio::task::yield_now().await;
         }
     })
@@ -778,7 +773,7 @@ async fn run_http2_abort_with_pending_handler() {
 async fn run_http2_abort_with_pending_body() {
     let body_polled = Arc::new(Notify::new());
     let handler_polled = body_polled.clone();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let body_dropped = dropped.clone();
     let server = WebServer::bind_http(ServerOptions::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -830,7 +825,7 @@ async fn run_http2_abort_with_pending_body() {
         .expect_err("serve was aborted");
     assert!(error.is_cancelled());
     timeout(Duration::from_secs(2), async {
-        while !dropped.load(Ordering::SeqCst) {
+        while !dropped.load_seq_cst() {
             tokio::task::yield_now().await;
         }
     })

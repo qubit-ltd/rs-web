@@ -131,11 +131,12 @@ mod tests {
     use std::io;
     use std::pin::pin;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use tokio::sync::Semaphore;
     use tokio::sync::mpsc;
@@ -294,7 +295,7 @@ mod tests {
     #[tokio::test]
     async fn test_accept_loop_fatal_error_stops_after_one_accept_attempt() {
         let permits = Arc::new(Semaphore::new(1));
-        let accept_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accept_calls = Arc::new(Atomic::<usize>::new(0));
         let mut retry = AcceptRetry::default();
         let (error, connections) = run_accept_loop(
             JoinSet::new(),
@@ -307,7 +308,7 @@ mod tests {
                     let permits = permits.clone();
                     let accept_calls = accept_calls.clone();
                     async move {
-                        accept_calls.fetch_add(1, Ordering::SeqCst);
+                        accept_calls.seq_cst().fetch_inc();
                         let permit = permits.acquire_owned().await.ok()?;
                         Some((
                             permit,
@@ -320,7 +321,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(accept_calls.load(Ordering::SeqCst), 1, "fatal error is not retried");
+        assert_eq!(accept_calls.load_seq_cst(), 1, "fatal error is not retried");
         assert_eq!(
             error.expect("fatal accept error terminates loop").to_string(),
             "fatal sentinel"

@@ -97,12 +97,11 @@ pub(super) async fn finish_serve(
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::collections::VecDeque;
     use std::future::pending;
     use std::io;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use hyper_util::server::graceful::GracefulShutdown;
@@ -191,11 +190,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_finish_serve_reaps_hyper_tasks_when_deadline_overflows() {
-        struct SignalOnDrop(Arc<AtomicBool>);
+        struct SignalOnDrop(Arc<Atomic<bool>>);
 
         impl Drop for SignalOnDrop {
             fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
+                self.0.store_seq_cst(true);
             }
         }
 
@@ -203,7 +202,7 @@ mod tests {
         let context = ServerContext::new(Duration::MAX);
         let completion = ConnectionCompletion::new();
         let connection_tasks = ConnectionTaskExecutor::new();
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_signal = SignalOnDrop(dropped.clone());
         connection_tasks
             .spawn(async move {
@@ -228,16 +227,16 @@ mod tests {
         .expect("overflow cleanup should finish after aborting tracked Hyper tasks");
 
         assert!(matches!(result, Err(crate::WebServerError::InvalidConfig)));
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test]
     async fn test_finish_serve_waits_for_hyper_tasks_and_marks_forced_shutdown() {
-        struct SignalOnDrop(Arc<AtomicBool>);
+        struct SignalOnDrop(Arc<Atomic<bool>>);
 
         impl Drop for SignalOnDrop {
             fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
+                self.0.store_seq_cst(true);
             }
         }
 
@@ -245,7 +244,7 @@ mod tests {
         let context = ServerContext::new(Duration::from_millis(20));
         let completion = ConnectionCompletion::new();
         let connection_tasks = ConnectionTaskExecutor::new();
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_signal = SignalOnDrop(dropped.clone());
         connection_tasks
             .spawn(async move {
@@ -273,7 +272,7 @@ mod tests {
         assert!(!report.graceful);
         assert_eq!(report.unfinished_managed_sessions, 0);
         assert!(report.elapsed >= Duration::from_millis(20));
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test]
@@ -329,18 +328,18 @@ mod tests {
 
     #[tokio::test]
     async fn test_accept_terminal_error_closes_listener_and_reaps_connection_task() {
-        struct DropSignal(Arc<AtomicBool>);
+        struct DropSignal(Arc<Atomic<bool>>);
 
         impl Drop for DropSignal {
             fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
+                self.0.store_seq_cst(true);
             }
         }
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind test listener");
         let address = listener.local_addr().expect("read test listener address");
-        let dropped = Arc::new(AtomicBool::new(false));
-        let session_cancelled = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
+        let session_cancelled = Arc::new(Atomic::<bool>::new(false));
         let context = ServerContext::new(Duration::from_millis(50));
         let cancellation = context.cancellation_token();
         let session_guard = context
@@ -357,7 +356,7 @@ mod tests {
         connections.spawn(async move {
             let _session_guard = session_guard;
             cancellation.cancelled().await;
-            was_cancelled.store(true, Ordering::SeqCst);
+            was_cancelled.store_seq_cst(true);
             std::future::pending::<()>().await;
         });
 
@@ -417,12 +416,9 @@ mod tests {
             .expect("the original accept error remains the source");
         assert_eq!(source.kind(), io::ErrorKind::ConnectionAborted);
         assert_eq!(source.to_string(), "ninth accept sentinel");
+        assert!(dropped.load_seq_cst(), "connection task must exit and be reaped");
         assert!(
-            dropped.load(Ordering::SeqCst),
-            "connection task must exit and be reaped"
-        );
-        assert!(
-            session_cancelled.load(Ordering::SeqCst),
+            session_cancelled.load_seq_cst(),
             "terminal accept error initiates managed session cancellation"
         );
         assert!(
