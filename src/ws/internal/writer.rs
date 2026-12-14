@@ -8,7 +8,6 @@
 //! Outbound WebSocket writer loop.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
@@ -82,14 +81,7 @@ pub(in crate::ws) async fn writer_loop<S>(
         if shutdown.is_cancelled() {
             let deadline = get_close_deadline(&close_deadline, server_deadline.as_ref(), shutdown_timeout);
             record_server_shutdown(&server_shutdown, &termination);
-            send_close_and_wait(
-                &mut sink,
-                &mut close_ack,
-                close_code.load(Ordering::Acquire),
-                deadline,
-                &termination,
-            )
-            .await;
+            send_close_and_wait(&mut sink, &mut close_ack, close_code.load(), deadline, &termination).await;
             return;
         }
         let message = loop {
@@ -102,7 +94,7 @@ pub(in crate::ws) async fn writer_loop<S>(
                 _ = shutdown.cancelled() => {
                     let deadline = get_close_deadline(&close_deadline, server_deadline.as_ref(), shutdown_timeout);
                     record_server_shutdown(&server_shutdown, &termination);
-                    send_close_and_wait(&mut sink, &mut close_ack, close_code.load(Ordering::Acquire), deadline, &termination).await;
+                    send_close_and_wait(&mut sink, &mut close_ack, close_code.load(), deadline, &termination).await;
                     return;
                 }
                 _ = &mut close_ack => {
@@ -131,7 +123,7 @@ pub(in crate::ws) async fn writer_loop<S>(
                         ControlFlushOutcome::Flushed(FlushOutcome::Cancelled) => {
                             let deadline = get_close_deadline(&close_deadline, server_deadline.as_ref(), shutdown_timeout);
                             record_server_shutdown(&server_shutdown, &termination);
-                            send_close_and_wait(&mut sink, &mut close_ack, close_code.load(Ordering::Acquire), deadline, &termination).await;
+                            send_close_and_wait(&mut sink, &mut close_ack, close_code.load(), deadline, &termination).await;
                             return;
                         }
                         ControlFlushOutcome::Flushed(FlushOutcome::Failed) => {
@@ -201,7 +193,8 @@ pub(in crate::ws) async fn writer_loop<S>(
                 shutdown.cancel();
                 queue.close();
                 // Preserve the bounded best-effort flush after cancellation;
-                // `flush_until` would return immediately for the cancelled token.
+                // `flush_until` would return immediately for the cancelled
+                // token.
                 let _ = timeout_at(deadline, sink.flush()).await;
                 return;
             }
@@ -218,14 +211,7 @@ pub(in crate::ws) async fn writer_loop<S>(
             SendOutcome::Shutdown => {
                 let deadline = get_close_deadline(&close_deadline, server_deadline.as_ref(), shutdown_timeout);
                 record_server_shutdown(&server_shutdown, &termination);
-                send_close_and_wait(
-                    &mut sink,
-                    &mut close_ack,
-                    close_code.load(Ordering::Acquire),
-                    deadline,
-                    &termination,
-                )
-                .await;
+                send_close_and_wait(&mut sink, &mut close_ack, close_code.load(), deadline, &termination).await;
                 return;
             }
             SendOutcome::TimedOut => {

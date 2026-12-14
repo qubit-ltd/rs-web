@@ -12,8 +12,6 @@ use std::io::Write;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
@@ -28,6 +26,7 @@ use axum::response::Response;
 use axum::routing::post;
 use http_body_util::BodyExt;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use qubit_web::diagnostic::DiagnosticLayer;
 use qubit_web::limit::HttpLimits;
 use qubit_web::limit::LimitState;
@@ -39,7 +38,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 struct ObservedChunks {
     chunks: VecDeque<Bytes>,
-    poll_count: Arc<AtomicUsize>,
+    poll_count: Arc<Atomic<usize>>,
 }
 
 struct FinalFrameBody(Option<Bytes>);
@@ -68,7 +67,7 @@ impl hyper::body::Body for ObservedChunks {
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-        self.poll_count.fetch_add(1, Ordering::SeqCst);
+        self.poll_count.seq_cst().fetch_inc();
         Poll::Ready(self.chunks.pop_front().map(|chunk| Ok(hyper::body::Frame::data(chunk))))
     }
 }
@@ -79,7 +78,7 @@ async fn consume_body(_: Bytes) -> &'static str {
 
 #[tokio::test]
 async fn test_request_limit_stops_polling_after_the_first_over_limit_frame() {
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::new(0));
     let body = Body::new(ObservedChunks {
         chunks: VecDeque::from([
             Bytes::from_static(b"12"),
@@ -97,12 +96,12 @@ async fn test_request_limit_stops_polling_after_the_first_over_limit_frame() {
     let response = app.oneshot(Request::post("/").body(body).unwrap()).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(poll_count.load(Ordering::SeqCst), 2);
+    assert_eq!(poll_count.load_seq_cst(), 2);
 }
 
 struct PendingAfterFirst {
     yielded_first: bool,
-    poll_count: Arc<AtomicUsize>,
+    poll_count: Arc<Atomic<usize>>,
 }
 
 impl hyper::body::Body for PendingAfterFirst {
@@ -113,7 +112,7 @@ impl hyper::body::Body for PendingAfterFirst {
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-        self.poll_count.fetch_add(1, Ordering::SeqCst);
+        self.poll_count.seq_cst().fetch_inc();
         if self.yielded_first {
             return Poll::Pending;
         }
@@ -133,7 +132,7 @@ async fn consume_one_frame(mut request: axum::extract::Request) -> &'static str 
 
 #[tokio::test]
 async fn test_handler_starts_before_the_request_body_reaches_eof() {
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::new(0));
     let body = Body::new(PendingAfterFirst {
         yielded_first: false,
         poll_count: poll_count.clone(),
@@ -150,7 +149,7 @@ async fn test_handler_starts_before_the_request_body_reaches_eof() {
     .expect("the limit layer must not buffer the complete request body")
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(poll_count.load(Ordering::SeqCst), 1);
+    assert_eq!(poll_count.load_seq_cst(), 1);
 }
 
 async fn echo(_: Bytes) -> &'static str {
@@ -179,7 +178,7 @@ fn request_body_echo_app(state: LimitState) -> Router {
 
 #[tokio::test]
 async fn test_delayed_request_body_over_limit_keeps_status_and_stops_polling() {
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::new(0));
     let state = LimitState::new(
         HttpLimits::default()
             .with_max_body_bytes(4)
@@ -216,7 +215,7 @@ async fn test_delayed_request_body_over_limit_keeps_status_and_stops_polling() {
     let oversized = body.frame().await.unwrap();
     assert!(oversized.is_err());
     assert!(body.frame().await.is_none());
-    assert_eq!(poll_count.load(Ordering::SeqCst), 2);
+    assert_eq!(poll_count.load_seq_cst(), 2);
 
     let recovered = app
         .oneshot(Request::post("/probe").body(Body::empty()).unwrap())
@@ -237,7 +236,7 @@ async fn test_delayed_request_body_at_limit_is_forwarded_and_releases_capacity()
     let app = request_body_echo_app(state);
     let request_body = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"12"), Bytes::from_static(b"34")]),
-        poll_count: Arc::new(AtomicUsize::new(0)),
+        poll_count: Arc::new(Atomic::new(0)),
     });
 
     let response = app
@@ -257,16 +256,16 @@ async fn test_delayed_request_body_at_limit_is_forwarded_and_releases_capacity()
 }
 
 #[derive(Clone)]
-struct AppState(Arc<AtomicUsize>);
+struct AppState(Arc<Atomic<usize>>);
 
 async fn stateful_handler(State(state): State<AppState>) -> &'static str {
-    state.0.fetch_add(1, Ordering::SeqCst);
+    state.0.seq_cst().fetch_inc();
     "ok"
 }
 
 #[tokio::test]
 async fn test_request_limit_layer_installs_on_router_with_application_state() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let app = Router::new()
         .route("/", post(stateful_handler))
         .with_state(AppState(calls.clone()))
@@ -278,7 +277,7 @@ async fn test_request_limit_layer_installs_on_router_with_application_state() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
 }
 
 #[tokio::test]
@@ -288,7 +287,7 @@ async fn test_declared_and_streamed_body_limits_use_exact_byte_boundaries() {
     ));
     let exact = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"12"), Bytes::from_static(b"34")]),
-        poll_count: Arc::new(AtomicUsize::new(0)),
+        poll_count: Arc::new(Atomic::new(0)),
     });
     let exact_response = app
         .clone()
@@ -299,7 +298,7 @@ async fn test_declared_and_streamed_body_limits_use_exact_byte_boundaries() {
 
     let streamed_over_limit = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"12"), Bytes::from_static(b"345")]),
-        poll_count: Arc::new(AtomicUsize::new(0)),
+        poll_count: Arc::new(Atomic::new(0)),
     });
     let streamed_response = app
         .clone()
@@ -321,13 +320,13 @@ async fn test_declared_and_streamed_body_limits_use_exact_byte_boundaries() {
 }
 
 #[derive(Clone)]
-struct SideEffectCount(Arc<AtomicUsize>);
+struct SideEffectCount(Arc<Atomic<usize>>);
 
 async fn record_side_effect_before_reading(
     axum::extract::State(count): axum::extract::State<SideEffectCount>,
     mut request: axum::extract::Request,
 ) -> &'static str {
-    count.0.fetch_add(1, Ordering::SeqCst);
+    count.0.seq_cst().fetch_inc();
     while let Some(frame) = std::future::poll_fn(|context| Pin::new(request.body_mut()).poll_frame(context)).await {
         match frame {
             Ok(frame) => {
@@ -341,7 +340,7 @@ async fn record_side_effect_before_reading(
 
 #[tokio::test]
 async fn test_streamed_body_limit_can_reject_after_handler_side_effect() {
-    let side_effects = Arc::new(AtomicUsize::new(0));
+    let side_effects = Arc::new(Atomic::new(0));
     let app = Router::new()
         .route("/", post(record_side_effect_before_reading))
         .with_state(SideEffectCount(side_effects.clone()))
@@ -350,18 +349,18 @@ async fn test_streamed_body_limit_can_reject_after_handler_side_effect() {
         ));
     let body = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"12"), Bytes::from_static(b"345")]),
-        poll_count: Arc::new(AtomicUsize::new(0)),
+        poll_count: Arc::new(Atomic::new(0)),
     });
 
     let response = app.oneshot(Request::post("/").body(body).unwrap()).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(side_effects.load(Ordering::SeqCst), 1);
+    assert_eq!(side_effects.load_seq_cst(), 1);
 }
 
 #[tokio::test]
 async fn test_declared_body_limit_rejects_before_handler_side_effect() {
-    let side_effects = Arc::new(AtomicUsize::new(0));
+    let side_effects = Arc::new(Atomic::new(0));
     let app = Router::new()
         .route("/", post(record_side_effect_before_reading))
         .with_state(SideEffectCount(side_effects.clone()))
@@ -370,7 +369,7 @@ async fn test_declared_body_limit_rejects_before_handler_side_effect() {
         ));
     let body = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"1")]),
-        poll_count: Arc::new(AtomicUsize::new(0)),
+        poll_count: Arc::new(Atomic::new(0)),
     });
 
     let response = app
@@ -379,7 +378,7 @@ async fn test_declared_body_limit_rejects_before_handler_side_effect() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(side_effects.load(Ordering::SeqCst), 0);
+    assert_eq!(side_effects.load_seq_cst(), 0);
 }
 
 async fn ignore_request_body(_: axum::extract::Request) -> &'static str {
@@ -388,7 +387,7 @@ async fn ignore_request_body(_: axum::extract::Request) -> &'static str {
 
 #[tokio::test]
 async fn test_unconsumed_oversized_body_is_not_polled_by_request_limit() {
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::new(0));
     let body = Body::new(ObservedChunks {
         chunks: VecDeque::from([Bytes::from_static(b"12345")]),
         poll_count: poll_count.clone(),
@@ -402,7 +401,7 @@ async fn test_unconsumed_oversized_body_is_not_polled_by_request_limit() {
     let response = app.oneshot(Request::post("/").body(body).unwrap()).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(poll_count.load(Ordering::SeqCst), 0);
+    assert_eq!(poll_count.load_seq_cst(), 0);
 }
 
 #[test]
@@ -487,19 +486,19 @@ struct RequestGate {
 #[derive(Clone)]
 struct BranchGate {
     gate: RequestGate,
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 async fn gated_branch(axum::extract::State(state): axum::extract::State<BranchGate>) -> &'static str {
-    state.calls.fetch_add(1, Ordering::SeqCst);
+    state.calls.seq_cst().fetch_inc();
     state.gate.started.notify_one();
     let permit = state.gate.release.acquire().await.unwrap();
     permit.forget();
     "ok"
 }
 
-async fn immediate_branch(axum::extract::State(calls): axum::extract::State<Arc<AtomicUsize>>) -> &'static str {
-    calls.fetch_add(1, Ordering::SeqCst);
+async fn immediate_branch(axum::extract::State(calls): axum::extract::State<Arc<Atomic<usize>>>) -> &'static str {
+    calls.seq_cst().fetch_inc();
     "ok"
 }
 
@@ -517,8 +516,8 @@ async fn gated_response(app: Router, path: &'static str) -> Result<Response, std
 #[tokio::test]
 async fn test_shared_limit_state_caps_two_native_branches() {
     let gate = request_gate();
-    let a_calls = Arc::new(AtomicUsize::new(0));
-    let b_calls = Arc::new(AtomicUsize::new(0));
+    let a_calls = Arc::new(Atomic::new(0));
+    let b_calls = Arc::new(Atomic::new(0));
     let limits = HttpLimits::default().with_max_concurrent_requests(1).unwrap();
     let shared = LimitState::new(limits);
     let app = Router::new()
@@ -545,7 +544,7 @@ async fn test_shared_limit_state_caps_two_native_branches() {
     } else {
         None
     };
-    let b_calls_while_blocked = b_calls.load(Ordering::SeqCst);
+    let b_calls_while_blocked = b_calls.load_seq_cst();
     gate.release.add_permits(1);
     let first_result = tokio::time::timeout(std::time::Duration::from_secs(3), first).await;
 
@@ -576,8 +575,8 @@ async fn test_shared_limit_state_caps_two_native_branches() {
 #[tokio::test]
 async fn test_independent_request_layers_do_not_share_capacity() {
     let gate = request_gate();
-    let a_calls = Arc::new(AtomicUsize::new(0));
-    let b_calls = Arc::new(AtomicUsize::new(0));
+    let a_calls = Arc::new(Atomic::new(0));
+    let b_calls = Arc::new(Atomic::new(0));
     let limits = || HttpLimits::default().with_max_concurrent_requests(1).unwrap();
     let app = Router::new()
         .route(
@@ -621,8 +620,8 @@ async fn test_independent_request_layers_do_not_share_capacity() {
         .await
         .unwrap();
     assert_eq!(&first_body[..], b"ok");
-    assert_eq!(a_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(b_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(a_calls.load_seq_cst(), 1);
+    assert_eq!(b_calls.load_seq_cst(), 1);
 }
 
 async fn blocked_handler(axum::extract::State(gate): axum::extract::State<RequestGate>) -> &'static str {
@@ -797,17 +796,17 @@ enum AxumBodyPolicy {
     Disabled,
 }
 
-async fn count_bytes(State(calls): State<Arc<AtomicUsize>>, body: Bytes) -> String {
-    calls.fetch_add(1, Ordering::SeqCst);
+async fn count_bytes(State(calls): State<Arc<Atomic<usize>>>, body: Bytes) -> String {
+    calls.seq_cst().fetch_inc();
     body.len().to_string()
 }
 
-async fn count_string(State(calls): State<Arc<AtomicUsize>>, body: String) -> String {
-    calls.fetch_add(1, Ordering::SeqCst);
+async fn count_string(State(calls): State<Arc<Atomic<usize>>>, body: String) -> String {
+    calls.seq_cst().fetch_inc();
     body.len().to_string()
 }
 
-fn native_body_router(policy: AxumBodyPolicy, calls: Arc<AtomicUsize>) -> Router {
+fn native_body_router(policy: AxumBodyPolicy, calls: Arc<Atomic<usize>>) -> Router {
     let limits = HttpLimits::default().with_max_body_bytes(LARGE_BODY_BUDGET).unwrap();
     let router = Router::new()
         .route("/bytes", post(count_bytes))
@@ -822,15 +821,15 @@ fn native_body_router(policy: AxumBodyPolicy, calls: Arc<AtomicUsize>) -> Router
 }
 
 async fn assert_native_body_limit_matrix(request_body: fn(usize) -> Request<Body>) {
-    let default_calls = Arc::new(AtomicUsize::new(0));
+    let default_calls = Arc::new(Atomic::new(0));
     let default_response = native_body_router(AxumBodyPolicy::Default, default_calls.clone())
         .oneshot(request_body(3 * 1024 * 1024))
         .await
         .unwrap();
     assert_eq!(default_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(default_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(default_calls.load_seq_cst(), 0);
 
-    let max_calls = Arc::new(AtomicUsize::new(0));
+    let max_calls = Arc::new(Atomic::new(0));
     let max_router = native_body_router(AxumBodyPolicy::Max(LARGE_BODY_BUDGET), max_calls.clone());
     for size in [3 * 1024 * 1024, LARGE_BODY_BUDGET] {
         let response = max_router.clone().oneshot(request_body(size)).await.unwrap();
@@ -838,15 +837,15 @@ async fn assert_native_body_limit_matrix(request_body: fn(usize) -> Request<Body
         let payload = axum::body::to_bytes(response.into_body(), 128).await.unwrap();
         assert_eq!(std::str::from_utf8(&payload).unwrap(), size.to_string());
     }
-    assert_eq!(max_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(max_calls.load_seq_cst(), 2);
 
-    let disabled_calls = Arc::new(AtomicUsize::new(0));
+    let disabled_calls = Arc::new(Atomic::new(0));
     let disabled_response = native_body_router(AxumBodyPolicy::Disabled, disabled_calls.clone())
         .oneshot(request_body(5 * 1024 * 1024))
         .await
         .unwrap();
     assert_eq!(disabled_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(disabled_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(disabled_calls.load_seq_cst(), 0);
     let payload = axum::body::to_bytes(disabled_response.into_body(), 1024).await.unwrap();
     assert!(std::str::from_utf8(&payload).unwrap().contains("body_too_large"));
     assert_eq!(WebRejection::BodyTooLarge.code(), "body_too_large");
@@ -871,13 +870,13 @@ async fn test_native_string_extractor_obeys_axum_and_http_limit_budgets() {
 }
 
 #[cfg(feature = "json")]
-async fn count_json_string(State(calls): State<Arc<AtomicUsize>>, axum::Json(value): axum::Json<String>) -> String {
-    calls.fetch_add(1, Ordering::SeqCst);
+async fn count_json_string(State(calls): State<Arc<Atomic<usize>>>, axum::Json(value): axum::Json<String>) -> String {
+    calls.seq_cst().fetch_inc();
     value.len().to_string()
 }
 
 #[cfg(feature = "json")]
-fn json_body_router(policy: AxumBodyPolicy, calls: Arc<AtomicUsize>) -> Router {
+fn json_body_router(policy: AxumBodyPolicy, calls: Arc<Atomic<usize>>) -> Router {
     let limits = HttpLimits::default().with_max_body_bytes(LARGE_BODY_BUDGET).unwrap();
     let router = Router::new()
         .route("/json", post(count_json_string))
@@ -901,15 +900,15 @@ fn json_request(size: usize) -> Request<Body> {
 #[cfg(feature = "json")]
 #[tokio::test]
 async fn test_native_json_extractor_obeys_axum_and_http_limit_budgets() {
-    let default_calls = Arc::new(AtomicUsize::new(0));
+    let default_calls = Arc::new(Atomic::new(0));
     let default_response = json_body_router(AxumBodyPolicy::Default, default_calls.clone())
         .oneshot(json_request(3 * 1024 * 1024))
         .await
         .unwrap();
     assert_eq!(default_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(default_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(default_calls.load_seq_cst(), 0);
 
-    let max_calls = Arc::new(AtomicUsize::new(0));
+    let max_calls = Arc::new(Atomic::new(0));
     let max_router = json_body_router(AxumBodyPolicy::Max(LARGE_BODY_BUDGET), max_calls.clone());
     for size in [3 * 1024 * 1024, LARGE_BODY_BUDGET] {
         let response = max_router.clone().oneshot(json_request(size)).await.unwrap();
@@ -917,15 +916,15 @@ async fn test_native_json_extractor_obeys_axum_and_http_limit_budgets() {
         let payload = axum::body::to_bytes(response.into_body(), 128).await.unwrap();
         assert_eq!(std::str::from_utf8(&payload).unwrap(), (size - 2).to_string());
     }
-    assert_eq!(max_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(max_calls.load_seq_cst(), 2);
 
-    let disabled_calls = Arc::new(AtomicUsize::new(0));
+    let disabled_calls = Arc::new(Atomic::new(0));
     let disabled_response = json_body_router(AxumBodyPolicy::Disabled, disabled_calls.clone())
         .oneshot(json_request(5 * 1024 * 1024))
         .await
         .unwrap();
     assert_eq!(disabled_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(disabled_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(disabled_calls.load_seq_cst(), 0);
     let payload = axum::body::to_bytes(disabled_response.into_body(), 1024).await.unwrap();
     assert!(std::str::from_utf8(&payload).unwrap().contains("body_too_large"));
 }
@@ -1012,7 +1011,7 @@ impl hyper::body::Body for NeverEndingResponse {
     }
 }
 
-struct DropObservedResponse(Arc<AtomicUsize>);
+struct DropObservedResponse(Arc<Atomic<usize>>);
 
 impl hyper::body::Body for DropObservedResponse {
     type Data = Bytes;
@@ -1028,7 +1027,7 @@ impl hyper::body::Body for DropObservedResponse {
 
 impl Drop for DropObservedResponse {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_inc();
     }
 }
 
@@ -1038,7 +1037,7 @@ async fn test_unpolled_response_body_deadline_releases_capacity_and_drops_source
     // stop polling within a stable time window. Keep this deterministic body-
     // level regression as the reliable gate instead of asserting a platform-
     // specific backpressure threshold or byte count.
-    let dropped = Arc::new(AtomicUsize::new(0));
+    let dropped = Arc::new(Atomic::new(0));
     let body_dropped = dropped.clone();
     let limits = HttpLimits::default()
         .with_max_concurrent_requests(1)
@@ -1062,7 +1061,7 @@ async fn test_unpolled_response_body_deadline_releases_capacity_and_drops_source
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while dropped.load(Ordering::SeqCst) == 0 {
+        while dropped.load_seq_cst() == 0 {
             tokio::task::yield_now().await;
         }
     })
@@ -1088,7 +1087,7 @@ async fn test_unpolled_response_body_deadline_releases_capacity_and_drops_source
             .await
             .is_none()
     );
-    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    assert_eq!(dropped.load_seq_cst(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1103,7 +1102,7 @@ async fn test_response_drop_before_deadline_releases_capacity_once() {
         .finish();
     let dispatch = tracing::Dispatch::new(subscriber);
     let _guard = tracing::dispatcher::set_default(&dispatch);
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::new(0));
     let body_drops = drops.clone();
     let limits = HttpLimits::default()
         .with_max_concurrent_requests(1)
@@ -1130,13 +1129,13 @@ async fn test_response_drop_before_deadline_releases_capacity_once() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 0);
 
     tokio::time::advance(std::time::Duration::from_millis(49)).await;
     assert!(tokio::time::Instant::now() < deadline);
-    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 0);
     drop(response);
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 
     let next = app
         .oneshot(Request::post("/ok").body(Body::empty()).unwrap())
@@ -1147,7 +1146,7 @@ async fn test_response_drop_before_deadline_releases_capacity_once() {
 
     tokio::time::advance(std::time::Duration::from_millis(2)).await;
     tokio::task::yield_now().await;
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     let stalled_events: Vec<_> = log
         .lines()
@@ -1176,7 +1175,7 @@ async fn test_response_timeout_before_drop_releases_capacity_once() {
         .finish();
     let dispatch = tracing::Dispatch::new(subscriber);
     let _guard = tracing::dispatcher::set_default(&dispatch);
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::new(0));
     let body_drops = drops.clone();
     let limits = HttpLimits::default()
         .with_max_concurrent_requests(1)
@@ -1203,7 +1202,7 @@ async fn test_response_timeout_before_drop_releases_capacity_once() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 0);
 
     tokio::time::advance(std::time::Duration::from_millis(51)).await;
     assert!(tokio::time::Instant::now() > deadline);
@@ -1211,14 +1210,14 @@ async fn test_response_timeout_before_drop_releases_capacity_once() {
     // request deadline has passed. A wall-clock bound keeps a broken watcher
     // from hanging while the paused runtime repeatedly schedules this task.
     let watcher_limit = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while drops.load(Ordering::SeqCst) == 0 {
+    while drops.load_seq_cst() == 0 {
         assert!(
             std::time::Instant::now() < watcher_limit,
             "deadline watcher did not drop the application body"
         );
         tokio::task::yield_now().await;
     }
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 
     let next = app
         .oneshot(Request::post("/ok").body(Body::empty()).unwrap())
@@ -1238,7 +1237,7 @@ async fn test_response_timeout_before_drop_releases_capacity_once() {
             .is_none()
     );
     drop(response);
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 
     let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     let stalled_events: Vec<_> = log
@@ -1273,7 +1272,7 @@ fn test_unpolled_response_timeout_is_logged_once_and_keeps_status() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let dropped = Arc::new(AtomicUsize::new(0));
+        let dropped = Arc::new(Atomic::new(0));
         let body_dropped = dropped.clone();
         let limits = HttpLimits::default()
             .with_request_timeout(std::time::Duration::from_millis(20))
@@ -1294,7 +1293,7 @@ fn test_unpolled_response_timeout_is_logged_once_and_keeps_status() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while dropped.load(Ordering::SeqCst) == 0 {
+            while dropped.load_seq_cst() == 0 {
                 tokio::task::yield_now().await;
             }
         })

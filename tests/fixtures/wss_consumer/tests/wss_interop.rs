@@ -7,8 +7,6 @@
 // =============================================================================
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -17,6 +15,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::WebServer;
 use qubit_web::WsSession;
@@ -33,11 +32,11 @@ use tokio_rustls::rustls::RootCertStore;
 struct AppState {
     context: qubit_web::ServerContext,
     policy: WsUpgradePolicy,
-    handlers: Arc<AtomicUsize>,
+    handlers: Arc<Atomic<usize>>,
 }
 
 async fn echo(State(state): State<AppState>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
-    state.handlers.fetch_add(1, Ordering::SeqCst);
+    state.handlers.seq_cst().fetch_inc();
     state.policy.on_upgrade(
         upgrade.protocols(["echo.v1"]),
         &headers,
@@ -56,7 +55,7 @@ struct RunningServer {
     address: std::net::SocketAddr,
     shutdown: Option<oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<Result<qubit_web::ShutdownReport, qubit_web::WebServerError>>,
-    handlers: Arc<AtomicUsize>,
+    handlers: Arc<Atomic<usize>>,
 }
 
 async fn start_server() -> RunningServer {
@@ -68,7 +67,7 @@ async fn start_server() -> RunningServer {
         .await
         .expect("bind WSS server");
     let address = server.local_addr();
-    let handlers = Arc::new(AtomicUsize::new(0));
+    let handlers = Arc::new(Atomic::<usize>::new(0));
     let app = Router::new().route("/ws", get(echo)).with_state(AppState {
         context: server.context(),
         policy: WsUpgradePolicy::new(),
@@ -154,13 +153,13 @@ async fn test_empty_exclusive_root_rejects_tls_without_entering_handler() {
         Err(error) => error,
     };
     assert_eq!(error.kind(), WsErrorKind::Tls);
-    assert_eq!(server.handlers.load(Ordering::SeqCst), 0);
+    assert_eq!(server.handlers.load_seq_cst(), 0);
     let mut valid = timeout(Duration::from_secs(3), client(roots()).connect(&url(server.address)))
         .await
         .unwrap()
         .unwrap();
     valid.close().await.unwrap();
-    assert_eq!(server.handlers.load(Ordering::SeqCst), 1);
+    assert_eq!(server.handlers.load_seq_cst(), 1);
     let _ = server.shutdown.take().unwrap().send(());
     let report = timeout(Duration::from_secs(3), server.task)
         .await

@@ -609,6 +609,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
 name = "ppv-lite86"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -643,6 +649,14 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "qubit-atomic"
+version = "0.19.0"
+dependencies = [
+ "arc-swap",
+ "portable-atomic",
 ]
 
 [[package]]
@@ -766,6 +780,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "matchit",
+ "qubit-atomic",
  "qubit-budget",
  "qubit-config",
  "qubit-json 0.12.5",

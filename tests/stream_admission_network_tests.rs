@@ -10,8 +10,6 @@ use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -32,6 +30,7 @@ use hyper::body::Bytes;
 use hyper::client::conn::http2;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::rt::TokioIo;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::StreamAdmissionLayer;
 use qubit_web::StreamAdmissionLimits;
@@ -113,8 +112,8 @@ impl Drop for ClientDriver {
     }
 }
 
-async fn echo(State(calls): State<Arc<AtomicUsize>>, body: Bytes) -> String {
-    calls.fetch_add(1, Ordering::SeqCst);
+async fn echo(State(calls): State<Arc<Atomic<usize>>>, body: Bytes) -> String {
+    calls.seq_cst().fetch_inc();
     format!("{}:{}", body.len(), checksum(&body))
 }
 
@@ -122,7 +121,7 @@ fn checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0_u64, |sum, byte| sum.wrapping_add(u64::from(*byte)))
 }
 
-fn app(capacity: usize, calls: Arc<AtomicUsize>, observed_data: Arc<Semaphore>) -> Router {
+fn app(capacity: usize, calls: Arc<Atomic<usize>>, observed_data: Arc<Semaphore>) -> Router {
     Router::new()
         .route("/", post(echo))
         .with_state(calls)
@@ -239,7 +238,7 @@ async fn http1_request(address: SocketAddr, body: &[u8]) -> (u16, Vec<u8>) {
 
 #[tokio::test]
 async fn test_http1_chunked_payload_integrity() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(2, calls.clone(), observed_data)).await;
     let result = AssertUnwindSafe(async {
@@ -262,7 +261,7 @@ async fn test_http1_chunked_payload_integrity() {
             String::from_utf8(body).unwrap(),
             format!("{}:{}", payload.len(), checksum(&payload))
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
     })
     .catch_unwind()
     .await;
@@ -280,7 +279,7 @@ async fn h2_client(address: SocketAddr) -> (http2::SendRequest<Body>, ClientDriv
 
 #[tokio::test]
 async fn test_http2_fragmented_payload_integrity() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(2, calls.clone(), observed_data)).await;
     let result = AssertUnwindSafe(async {
@@ -306,7 +305,7 @@ async fn test_http2_fragmented_payload_integrity() {
         assert_eq!(body, format!("{}:{}", payload.len(), checksum(&payload)).as_bytes());
         drop(sender);
         driver.join().await;
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
     })
     .catch_unwind()
     .await;
@@ -323,7 +322,7 @@ async fn partial_http1(address: SocketAddr, length: usize) -> TcpStream {
 
 #[tokio::test]
 async fn test_http1_admission_capacity() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(2, calls.clone(), observed_data.clone())).await;
     let result = AssertUnwindSafe(async {
@@ -338,14 +337,14 @@ async fn test_http1_admission_capacity() {
         .await;
         let (third_status, _) = read_response(&mut third).await;
         assert_eq!(third_status, 503);
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load_seq_cst(), 0);
         let mut first = first;
         write(&mut first, b"1234567890123").await;
         let mut second = second;
         write(&mut second, b"1234567890123").await;
         assert_eq!(read_response(&mut first).await.0, 200);
         assert_eq!(read_response(&mut second).await.0, 200);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load_seq_cst(), 2);
     })
     .catch_unwind()
     .await;
@@ -354,7 +353,7 @@ async fn test_http1_admission_capacity() {
 
 #[tokio::test]
 async fn test_http2_same_connection_admission_capacity() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(2, calls.clone(), observed_data.clone())).await;
     let result = AssertUnwindSafe(async {
@@ -402,13 +401,13 @@ async fn test_http2_same_connection_admission_capacity() {
         );
         let rejected = time::timeout(DEADLINE, third).await.unwrap().unwrap();
         assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load_seq_cst(), 0);
         let _ = release_first.send(());
         let _ = release_second.send(());
         let (a, b) = tokio::join!(first, second);
         assert_eq!(a.unwrap().status(), 200);
         assert_eq!(b.unwrap().status(), 200);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load_seq_cst(), 2);
         drop(sender);
         driver.join().await;
     })
@@ -419,7 +418,7 @@ async fn test_http2_same_connection_admission_capacity() {
 
 #[tokio::test]
 async fn test_http1_disconnect_releases_admission() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(1, calls.clone(), observed_data.clone())).await;
     let result = AssertUnwindSafe(async {
@@ -430,7 +429,7 @@ async fn test_http1_disconnect_releases_admission() {
             .await
             .unwrap();
         assert_eq!(status, 200);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
     })
     .catch_unwind()
     .await;
@@ -439,7 +438,7 @@ async fn test_http1_disconnect_releases_admission() {
 
 #[tokio::test]
 async fn test_http2_reset_releases_admission() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let observed_data = Arc::new(Semaphore::new(0));
     let (address, stop, server) = start_server(app(1, calls.clone(), observed_data.clone())).await;
     let result = AssertUnwindSafe(async {
@@ -472,7 +471,7 @@ async fn test_http2_reset_releases_admission() {
         .unwrap()
         .unwrap();
         assert_eq!(occupied.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load_seq_cst(), 0);
         drop(pending_response); // Hyper sends RST_STREAM(CANCEL), preserving the connection.
         let response = time::timeout(
             DEADLINE,
@@ -488,7 +487,7 @@ async fn test_http2_reset_releases_admission() {
         .unwrap()
         .unwrap();
         assert_eq!(response.status(), 200);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
         drop(sender);
         driver.join().await;
     })
@@ -499,7 +498,7 @@ async fn test_http2_reset_releases_admission() {
 
 #[tokio::test]
 async fn test_response_headers_release_admission() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let release = Arc::new(Notify::new());
     let observed_data = Arc::new(Semaphore::new(0));
     let app = Router::new()
@@ -545,7 +544,7 @@ async fn test_response_headers_release_admission() {
             .unwrap();
         let (status, _) = http1_request(address, b"second").await;
         assert_eq!(status, 200);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
         release.notify_one();
         drop(held_reader);
     })

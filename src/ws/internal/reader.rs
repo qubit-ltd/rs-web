@@ -7,7 +7,6 @@
 // =============================================================================
 //! Inbound WebSocket reader loop.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Error;
@@ -98,7 +97,7 @@ pub(in crate::ws) async fn reader_loop(
             ReaderWaitResult::Timed(result) => result,
             ReaderWaitResult::IdleDeadlineUnrepresentable => {
                 lifecycle.termination.record(WsTermination::IdleTimeout);
-                lifecycle.close_code.store(1001, Ordering::Release);
+                lifecycle.close_code.store(1001);
                 deadline = Some(get_close_deadline(
                     &lifecycle.close_deadline,
                     lifecycle.server_deadline.as_ref(),
@@ -113,7 +112,7 @@ pub(in crate::ws) async fn reader_loop(
                 queue.notify.notify_one();
                 let Ok(message) = inbound_state.try_wrap(message) else {
                     lifecycle.termination.record(WsTermination::InboundBackpressure);
-                    lifecycle.close_code.store(1013, Ordering::Release);
+                    lifecycle.close_code.store(1013);
                     lifecycle.shutdown.cancel();
                     deadline.get_or_insert_with(|| {
                         get_close_deadline(
@@ -153,7 +152,7 @@ pub(in crate::ws) async fn reader_loop(
             Ok(Some(Ok(message))) => {
                 let Ok(message) = inbound_state.try_wrap(message) else {
                     lifecycle.termination.record(WsTermination::InboundBackpressure);
-                    lifecycle.close_code.store(1013, Ordering::Release);
+                    lifecycle.close_code.store(1013);
                     lifecycle.shutdown.cancel();
                     deadline.get_or_insert_with(|| {
                         get_close_deadline(
@@ -177,9 +176,7 @@ pub(in crate::ws) async fn reader_loop(
             Ok(Some(Err(error))) => {
                 lifecycle.termination.record(WsTermination::ReadError);
                 queue.close();
-                lifecycle
-                    .close_code
-                    .store(close_code_for_read_error(&error), Ordering::Release);
+                lifecycle.close_code.store(close_code_for_read_error(&error));
                 inbound_state.record_read_error(error);
                 lifecycle.shutdown.cancel();
                 if deadline.is_none() {
@@ -199,7 +196,7 @@ pub(in crate::ws) async fn reader_loop(
             }
             Err(_) if deadline.is_none() => {
                 lifecycle.termination.record(WsTermination::IdleTimeout);
-                lifecycle.close_code.store(1001, Ordering::Release);
+                lifecycle.close_code.store(1001);
                 deadline = Some(get_close_deadline(
                     &lifecycle.close_deadline,
                     lifecycle.server_deadline.as_ref(),
@@ -270,7 +267,7 @@ fn handle_delivery(
         DeliveryResult::TimedOut => {
             lifecycle.termination.record(WsTermination::InboundBackpressure);
             queue.close();
-            lifecycle.close_code.store(1013, Ordering::Release);
+            lifecycle.close_code.store(1013);
             lifecycle.shutdown.cancel();
             *deadline = Some(get_close_deadline(
                 &lifecycle.close_deadline,

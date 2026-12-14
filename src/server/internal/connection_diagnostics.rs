@@ -7,9 +7,7 @@
 // =============================================================================
 //! Sampled, privacy-safe connection failure diagnostics for one server run.
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-
+use qubit_atomic::Atomic;
 use tokio::task::JoinError;
 
 /// Records a panic observed while reaping an owned connection task.
@@ -40,12 +38,12 @@ pub(super) fn record_task_result(result: Result<(), JoinError>, task_kind: &'sta
 pub(super) struct ConnectionDiagnostics {
     /// Counts TLS handshake deadline expirations for power-of-two sampling.
     #[cfg(feature = "tls")]
-    tls_handshake_timeouts: AtomicU64,
+    tls_handshake_timeouts: Atomic<u64>,
     /// Counts TLS acceptor failures for power-of-two sampling.
     #[cfg(feature = "tls")]
-    tls_handshake_failures: AtomicU64,
+    tls_handshake_failures: Atomic<u64>,
     /// Counts HTTP connection failures for power-of-two sampling.
-    http_connection_failures: AtomicU64,
+    http_connection_failures: Atomic<u64>,
 }
 
 impl ConnectionDiagnostics {
@@ -72,7 +70,7 @@ impl ConnectionDiagnostics {
 ///
 /// * `counter` - Failure counter whose sample is considered.
 /// * `failure_kind` - Stable label attached to a sampled diagnostic event.
-fn record(counter: &AtomicU64, failure_kind: &'static str) {
+fn record(counter: &Atomic<u64>, failure_kind: &'static str) {
     if let Some(failure_count) = next_sample(counter) {
         tracing::debug!(
             target: "qubit_web::transport",
@@ -88,10 +86,8 @@ fn record(counter: &AtomicU64, failure_kind: &'static str) {
 /// # Parameters
 ///
 /// * `counter` - Atomic counter used to select periodic diagnostic samples.
-fn next_sample(counter: &AtomicU64) -> Option<u64> {
-    let previous = counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
-        .ok()?;
+fn next_sample(counter: &Atomic<u64>) -> Option<u64> {
+    let previous = counter.relaxed().try_fetch_inc().ok()?;
     let count = previous + 1;
     count.is_power_of_two().then_some(count)
 }
@@ -104,9 +100,9 @@ pub(super) mod tests {
     use std::sync::Barrier;
     use std::sync::Mutex;
     use std::sync::OnceLock;
-    use std::sync::atomic::AtomicU64;
     use std::thread;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Notify;
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::fmt::MakeWriter;
@@ -213,13 +209,13 @@ pub(super) mod tests {
 
     #[test]
     fn test_samples_only_powers_of_two_and_saturates() {
-        let counter = AtomicU64::new(0);
+        let counter = Atomic::<u64>::new(0);
         let samples: Vec<_> = (0..=9).filter_map(|_| next_sample(&counter)).collect();
         assert_eq!(samples, [1, 2, 4, 8]);
 
-        counter.store(u64::MAX - 1, std::sync::atomic::Ordering::Relaxed);
+        counter.store_relaxed(u64::MAX - 1);
         assert_eq!(next_sample(&counter), None);
-        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), u64::MAX);
+        assert_eq!(counter.load_relaxed(), u64::MAX);
         assert_eq!(next_sample(&counter), None);
     }
 
@@ -230,28 +226,15 @@ pub(super) mod tests {
         first.record_http_connection_failure();
         first.record_http_connection_failure();
         second.record_http_connection_failure();
-        assert_eq!(
-            first
-                .http_connection_failures
-                .load(std::sync::atomic::Ordering::Relaxed),
-            2
-        );
-        assert_eq!(
-            second
-                .http_connection_failures
-                .load(std::sync::atomic::Ordering::Relaxed),
-            1
-        );
+        assert_eq!(first.http_connection_failures.load_relaxed(), 2);
+        assert_eq!(second.http_connection_failures.load_relaxed(), 1);
         #[cfg(feature = "tls")]
-        assert_eq!(
-            first.tls_handshake_failures.load(std::sync::atomic::Ordering::Relaxed),
-            0
-        );
+        assert_eq!(first.tls_handshake_failures.load_relaxed(), 0);
     }
 
     #[test]
     fn test_concurrent_counter_updates_are_exact() {
-        let counter = Arc::new(AtomicU64::new(0));
+        let counter = Arc::new(Atomic::<u64>::new(0));
         let barrier = Arc::new(Barrier::new(9));
         let workers: Vec<_> = (0..8)
             .map(|_| {
@@ -269,6 +252,6 @@ pub(super) mod tests {
         for worker in workers {
             worker.join().unwrap();
         }
-        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 8_000);
+        assert_eq!(counter.load_relaxed(), 8_000);
     }
 }

@@ -9,11 +9,10 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use axum::body::Body;
 use axum::body::Bytes;
+use qubit_atomic::Atomic;
 
 /// Request body wrapper that rejects data after the configured byte budget.
 struct LimitedRequestBody {
@@ -24,7 +23,7 @@ struct LimitedRequestBody {
     /// Bytes already delivered to the extractor.
     consumed_bytes: usize,
     /// Shared signal used to turn extractor failures into a stable rejection.
-    exceeded: Arc<AtomicBool>,
+    exceeded: Arc<Atomic<bool>>,
 }
 
 impl hyper::body::Body for LimitedRequestBody {
@@ -48,7 +47,7 @@ impl hyper::body::Body for LimitedRequestBody {
         context: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
         let this = self.as_mut().get_mut();
-        if this.exceeded.load(Ordering::Acquire) {
+        if this.exceeded.load() {
             return std::task::Poll::Ready(None);
         }
         match Pin::new(&mut this.inner).poll_frame(context) {
@@ -56,7 +55,7 @@ impl hyper::body::Body for LimitedRequestBody {
                 Ok(data) => {
                     let next_size = this.consumed_bytes.saturating_add(data.len());
                     if next_size > this.max_bytes {
-                        this.exceeded.store(true, Ordering::Release);
+                        this.exceeded.store(true);
                         std::task::Poll::Ready(Some(Err(std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
                             "request body exceeds configured limit",
@@ -80,7 +79,7 @@ impl hyper::body::Body for LimitedRequestBody {
     ///
     /// `true` when no further frames can be delivered.
     fn is_end_stream(&self) -> bool {
-        self.exceeded.load(Ordering::Acquire) || self.inner.is_end_stream()
+        self.exceeded.load() || self.inner.is_end_stream()
     }
 
     /// Preserves the underlying body's size estimate for downstream extractors.
@@ -104,7 +103,7 @@ impl hyper::body::Body for LimitedRequestBody {
 /// # Returns
 ///
 /// A body that rejects the first data frame exceeding the configured budget.
-pub(in crate::limit) fn limit_request_body(inner: Body, max_bytes: usize, exceeded: Arc<AtomicBool>) -> Body {
+pub(in crate::limit) fn limit_request_body(inner: Body, max_bytes: usize, exceeded: Arc<Atomic<bool>>) -> Body {
     Body::new(LimitedRequestBody {
         inner,
         max_bytes,

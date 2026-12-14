@@ -11,8 +11,6 @@ use std::panic::AssertUnwindSafe;
 use std::panic::resume_unwind;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
@@ -27,6 +25,7 @@ use axum::routing::post;
 use futures_util::FutureExt;
 use http_body_util::BodyExt;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::ShutdownReport;
 use qubit_web::StreamAdmissionLayer;
@@ -92,14 +91,14 @@ fn valid_trailer_body() -> Body {
     ]))
 }
 
-async fn admission_router(calls: Arc<AtomicUsize>, limits: StreamAdmissionLimits) -> Router {
+async fn admission_router(calls: Arc<Atomic<usize>>, limits: StreamAdmissionLimits) -> Router {
     Router::new()
         .route(
             "/",
             post(move |request: Request<Body>| {
                 let calls = Arc::clone(&calls);
                 async move {
-                    calls.fetch_add(1, Ordering::SeqCst);
+                    calls.seq_cst().fetch_inc();
                     let collected = request.into_body().collect().await.expect("replayed body");
                     let trailers = collected.trailers().cloned().unwrap_or_default();
                     let duplicates = trailers.get_all("x-repeat");
@@ -120,7 +119,7 @@ async fn test_trailers_without_data_accumulate_and_do_not_consume_data_budget() 
         .unwrap()
         .with_max_concurrent_admissions(8)
         .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let router = admission_router(calls.clone(), limits).await;
     let mut first = HeaderMap::new();
     first.append("x-repeat", "one".parse().unwrap());
@@ -134,7 +133,7 @@ async fn test_trailers_without_data_accumulate_and_do_not_consume_data_budget() 
         .expect("trailers-only case deadline")
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
 }
 
 #[tokio::test]
@@ -144,7 +143,7 @@ async fn test_eight_bounded_trailer_bodies_are_admitted_concurrently() {
         .unwrap()
         .with_max_concurrent_admissions(8)
         .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let router = admission_router(calls.clone(), limits).await;
     let each = 64 * 1024;
     assert_within_trailer_experiment_limit(each * 8);
@@ -169,7 +168,7 @@ async fn test_eight_bounded_trailer_bodies_are_admitted_concurrently() {
     for response in responses {
         assert_eq!(response.unwrap().status(), StatusCode::OK);
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 8);
+    assert_eq!(calls.load_seq_cst(), 8);
 }
 
 struct ErrorBody;
@@ -206,7 +205,7 @@ async fn test_body_error_and_cancellation_release_admission_permits() {
     let limits = StreamAdmissionLimits::default()
         .with_max_concurrent_admissions(1)
         .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
     let router = admission_router(calls, limits).await;
     let errored = router
         .clone()
@@ -243,8 +242,8 @@ async fn test_body_error_and_cancellation_release_admission_permits() {
 
 async fn start_server(
     options: ServerOptions,
-    calls: Arc<AtomicUsize>,
-    observed_trailer_bytes: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
+    observed_trailer_bytes: Arc<Atomic<usize>>,
 ) -> (SocketAddr, ServerGuard) {
     let app = Router::new()
         .route(
@@ -258,8 +257,8 @@ async fn start_server(
                         .trailers()
                         .and_then(|trailers| trailers.get("x-pad"))
                         .map_or(0, |value| value.as_bytes().len());
-                    observed_trailer_bytes.store(trailer_bytes, Ordering::SeqCst);
-                    calls.fetch_add(1, Ordering::SeqCst);
+                    observed_trailer_bytes.store_seq_cst(trailer_bytes);
+                    calls.seq_cst().fetch_inc();
                     "ok"
                 }
             }),
@@ -472,8 +471,8 @@ async fn finish_after<T>(server: ServerGuard, outcome: Result<T, Box<dyn std::an
 async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
     const TRAILER_VALUE_BYTES: usize = 8 * 1024;
     assert_within_trailer_experiment_limit(TRAILER_VALUE_BYTES);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
+    let observed = Arc::new(Atomic::new(0));
     let (address, server) = start_server(
         ServerOptions::new("127.0.0.1:0".parse().unwrap()),
         calls.clone(),
@@ -485,8 +484,8 @@ async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
         send_trailer_request(&mut writer, TRAILER_VALUE_BYTES).await;
         let response_body = read_response_body(&mut reader).await;
         assert_eq!(response_body, b"ok");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(observed.load(Ordering::SeqCst), TRAILER_VALUE_BYTES);
+        assert_eq!(calls.load_seq_cst(), 1);
+        assert_eq!(observed.load_seq_cst(), TRAILER_VALUE_BYTES);
         drop(writer);
         drop(reader);
     })
@@ -494,8 +493,8 @@ async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
     .await;
     finish_after(server, outcome).await;
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
+    let observed = Arc::new(Atomic::new(0));
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
         .with_http2_max_header_list_bytes(16 * 1024)
         .unwrap();
@@ -504,17 +503,17 @@ async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
         let (mut legal_reader, mut legal_writer) = connect_h2(address).await;
         send_trailer_request(&mut legal_writer, TRAILER_VALUE_BYTES).await;
         assert_eq!(read_response_body(&mut legal_reader).await, b"ok");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(observed.load(Ordering::SeqCst), TRAILER_VALUE_BYTES);
+        assert_eq!(calls.load_seq_cst(), 1);
+        assert_eq!(observed.load_seq_cst(), TRAILER_VALUE_BYTES);
         drop(legal_writer);
         drop(legal_reader);
 
         let (mut reader, mut writer) = connect_h2(address).await;
-        observed.store(0, Ordering::SeqCst);
+        observed.store_seq_cst(0);
         send_trailer_request(&mut writer, 20 * 1024).await;
         let response_body = read_response_body(&mut reader).await;
-        let calls_after_over_budget = calls.load(Ordering::SeqCst);
-        let trailer_bytes_after_over_budget = observed.load(Ordering::SeqCst);
+        let calls_after_over_budget = calls.load_seq_cst();
+        let trailer_bytes_after_over_budget = observed.load_seq_cst();
 
         drop(writer);
         drop(reader);
@@ -522,8 +521,8 @@ async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
         send_trailer_request(&mut recovered_writer, 32).await;
         let recovered_body = read_response_body(&mut recovered_reader).await;
         assert_eq!(recovered_body, b"ok");
-        assert_eq!(calls.load(Ordering::SeqCst), calls_after_over_budget + 1);
-        assert_eq!(observed.load(Ordering::SeqCst), 32);
+        assert_eq!(calls.load_seq_cst(), calls_after_over_budget + 1);
+        assert_eq!(observed.load_seq_cst(), 32);
         drop(recovered_writer);
         drop(recovered_reader);
         assert_eq!(
@@ -548,8 +547,8 @@ async fn test_h2_default_and_explicit_16k_trailer_header_budgets() {
 async fn test_http1_default_and_explicit_16k_chunked_trailers() {
     const LEGAL_TRAILER_BYTES: usize = 8 * 1024;
     assert_within_trailer_experiment_limit(LEGAL_TRAILER_BYTES);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
+    let observed = Arc::new(Atomic::new(0));
     let (address, server) = start_server(
         ServerOptions::new("127.0.0.1:0".parse().unwrap()),
         calls.clone(),
@@ -562,15 +561,15 @@ async fn test_http1_default_and_explicit_16k_chunked_trailers() {
             response.starts_with(b"HTTP/1.1 200"),
             "legal default trailers reached the app: {response:?}"
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(observed.load(Ordering::SeqCst), LEGAL_TRAILER_BYTES);
+        assert_eq!(calls.load_seq_cst(), 1);
+        assert_eq!(observed.load_seq_cst(), LEGAL_TRAILER_BYTES);
     })
     .catch_unwind()
     .await;
     finish_after(server, outcome).await;
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
+    let observed = Arc::new(Atomic::new(0));
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
         .with_http1_max_buffer_bytes(16 * 1024)
         .unwrap();
@@ -581,19 +580,19 @@ async fn test_http1_default_and_explicit_16k_chunked_trailers() {
             response.starts_with(b"HTTP/1.1 200"),
             "legal explicit-buffer trailers reached the app: {response:?}"
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(observed.load(Ordering::SeqCst), LEGAL_TRAILER_BYTES);
+        assert_eq!(calls.load_seq_cst(), 1);
+        assert_eq!(observed.load_seq_cst(), LEGAL_TRAILER_BYTES);
     })
     .catch_unwind()
     .await;
     finish_after(server, outcome).await;
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::new(0));
+    let observed = Arc::new(Atomic::new(0));
     let (address, server) = start_server(options, calls.clone(), observed.clone()).await;
     let outcome = AssertUnwindSafe(async {
         let response = send_http1_chunked_trailers(address, 20 * 1024).await;
-        let handler_entered = calls.load(Ordering::SeqCst);
+        let handler_entered = calls.load_seq_cst();
         assert_eq!(handler_entered, 0, "oversized HTTP/1 trailer block reached the handler");
         assert!(
             response.starts_with(b"HTTP/1.1 400 Bad Request"),

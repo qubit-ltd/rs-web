@@ -153,11 +153,9 @@ mod tests {
     use std::future::pending;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Barrier;
     use tokio::sync::Notify;
     use tokio::sync::oneshot;
@@ -216,18 +214,18 @@ mod tests {
         assert!(unlocked, "panic payload was destroyed while state was locked");
     }
 
-    struct DropSignal(Arc<AtomicBool>);
+    struct DropSignal(Arc<Atomic<bool>>);
 
     impl Drop for DropSignal {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
     #[tokio::test]
     async fn test_normal_completion_is_joined_before_shutdown_returns() {
         let executor = ConnectionTaskExecutor::new();
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_dropped = dropped.clone();
         executor
             .spawn(async move {
@@ -241,7 +239,7 @@ mod tests {
             .await;
 
         assert!(report.completed_by_deadline);
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test]
@@ -411,7 +409,7 @@ mod tests {
         let executor = ConnectionTaskExecutor::new();
         let entered = Arc::new(Notify::new());
         let task_entered = entered.clone();
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_dropped = dropped.clone();
         let handle = executor
             .spawn(async move {
@@ -431,7 +429,7 @@ mod tests {
             .await;
 
         assert!(report.completed_by_deadline);
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test]
@@ -439,7 +437,7 @@ mod tests {
         let executor = ConnectionTaskExecutor::new();
         let entered = Arc::new(Notify::new());
         let task_entered = entered.clone();
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_dropped = dropped.clone();
         executor
             .spawn(async move {
@@ -458,25 +456,25 @@ mod tests {
             .await;
 
         assert!(!report.completed_by_deadline);
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_registration_racing_shutdown_is_rejected_or_joined() {
         const PRODUCERS: usize = 16;
 
-        struct CountDrop(Arc<AtomicUsize>);
+        struct CountDrop(Arc<Atomic<usize>>);
 
         impl Drop for CountDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_inc();
             }
         }
 
         let executor = ConnectionTaskExecutor::new();
         let entered = Arc::new(Notify::new());
         let task_entered = entered.clone();
-        let dropped = Arc::new(AtomicUsize::new(0));
+        let dropped = Arc::new(Atomic::<usize>::new(0));
         let initial_drop = CountDrop(dropped.clone());
         executor
             .spawn(async move {
@@ -520,7 +518,7 @@ mod tests {
 
         assert!(!report.completed_by_deadline);
         assert!(accepted <= PRODUCERS);
-        assert_eq!(dropped.load(Ordering::SeqCst), PRODUCERS + 1);
+        assert_eq!(dropped.load_seq_cst(), PRODUCERS + 1);
         assert!(executor.spawn(async {}).is_none());
     }
 }

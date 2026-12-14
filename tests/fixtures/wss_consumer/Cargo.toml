@@ -6,6 +6,7 @@ edition = "2024"
 [workspace]
 
 [dependencies]
+qubit-atomic = { version = "0.19", path = "../../../../rs-atomic" }
 qubit-web = { default-features = false, features = ["ws", "tls"] , version = "^0.3", path = "../../../" }
 qubit-websocket = { default-features = false , version = "^0.3" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }

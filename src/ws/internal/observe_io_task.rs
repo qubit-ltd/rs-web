@@ -48,20 +48,19 @@ mod tests {
     use std::io::Write;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Notify;
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::fmt::MakeWriter;
 
     use super::observe_io_task;
 
-    struct DropFlag(Arc<AtomicBool>);
+    struct DropFlag(Arc<Atomic<bool>>);
 
     impl Drop for DropFlag {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
@@ -137,7 +136,7 @@ mod tests {
         for task_kind in ["reader", "writer"] {
             let log = SharedLog::default();
             let dispatch = subscriber(log.clone());
-            let dropped = Arc::new(AtomicBool::new(false));
+            let dropped = Arc::new(Atomic::<bool>::new(false));
             let task_dropped = dropped.clone();
             let task = tokio::spawn(
                 observe_io_task(task_kind, async move {
@@ -148,7 +147,7 @@ mod tests {
             );
             let error = task.await.unwrap_err();
             assert!(error.is_panic());
-            assert!(dropped.load(Ordering::SeqCst), "task resources should unwind");
+            assert!(dropped.load_seq_cst(), "task resources should unwind");
             let output = log.contents();
             assert_eq!(output.matches("websocket_task_panic").count(), 1, "{output}");
             assert!(output.contains("qubit_web::ws"), "{output}");
@@ -161,7 +160,7 @@ mod tests {
     async fn test_dropped_join_handle_does_not_cancel_observation() {
         let log = SharedLog::default();
         let dispatch = subscriber(log.clone());
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::<bool>::new(false));
         let task_dropped = dropped.clone();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let task = tokio::spawn(
@@ -184,6 +183,6 @@ mod tests {
         let output = log.contents();
         assert_eq!(output.matches("websocket_task_panic").count(), 1, "{output}");
         assert!(!output.contains("private-ws-panic-sentinel"), "{output}");
-        assert!(dropped.load(Ordering::SeqCst), "task resources should unwind");
+        assert!(dropped.load_seq_cst(), "task resources should unwind");
     }
 }

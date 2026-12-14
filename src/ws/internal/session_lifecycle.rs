@@ -7,9 +7,9 @@
 // =============================================================================
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU16;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -25,7 +25,7 @@ pub(in crate::ws) struct SessionLifecycle {
     /// Shared session termination candidate state.
     pub(in crate::ws) termination: Arc<TerminationState>,
     /// Protocol code selected for the close frame sent during shutdown.
-    pub(in crate::ws) close_code: Arc<AtomicU16>,
+    pub(in crate::ws) close_code: Arc<Atomic<u16>>,
     /// Absolute deadline established by the first session close request.
     pub(in crate::ws) close_deadline: Arc<Mutex<Option<Instant>>>,
     /// Optional absolute server shutdown deadline, which can shorten session

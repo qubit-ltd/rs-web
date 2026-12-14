@@ -299,11 +299,10 @@ pub(super) fn message_size(message: &Message) -> usize {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use axum::body::Bytes;
     use axum::extract::ws::Message;
+    use qubit_atomic::Atomic;
 
     use super::WsSendQueue;
     use super::message_size;
@@ -311,7 +310,7 @@ mod tests {
 
     struct Owner {
         data: Vec<u8>,
-        drops: Arc<AtomicUsize>,
+        drops: Arc<Atomic<usize>>,
     }
 
     impl AsRef<[u8]> for Owner {
@@ -322,13 +321,13 @@ mod tests {
 
     impl Drop for Owner {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_inc();
         }
     }
 
     #[test]
     fn test_shared_payload_owner_lives_until_queued_message_is_cleared() {
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let bytes = Bytes::from_owner(Owner {
             data: vec![0; 1024 * 1024],
             drops: drops.clone(),
@@ -339,10 +338,10 @@ mod tests {
         let queue = WsSendQueue::new(1, 1);
         queue.try_send(Message::Binary(payload)).unwrap();
         assert_eq!(queue.state.lock().unwrap().queued_bytes, 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
 
         queue.close();
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(queue.is_empty());
         assert_eq!(queue.state.lock().unwrap().queued_bytes, 0);
     }
@@ -352,8 +351,8 @@ mod tests {
         struct ReentrantOwner {
             data: Vec<u8>,
             queue: WsSendQueue,
-            observations: Arc<AtomicUsize>,
-            drops: Arc<AtomicUsize>,
+            observations: Arc<Atomic<usize>>,
+            drops: Arc<Atomic<usize>>,
         }
 
         impl AsRef<[u8]> for ReentrantOwner {
@@ -364,14 +363,14 @@ mod tests {
 
         impl Drop for ReentrantOwner {
             fn drop(&mut self) {
-                self.drops.fetch_add(1, Ordering::SeqCst);
+                self.drops.seq_cst().fetch_inc();
                 if let Ok(state) = self.queue.state.try_lock()
                     && state.closed
                     && state.messages.is_empty()
                     && state.in_flight_messages == 1
                     && state.queued_bytes == 4
                 {
-                    self.observations.fetch_add(1, Ordering::SeqCst);
+                    self.observations.seq_cst().fetch_inc();
                 }
             }
         }
@@ -379,8 +378,8 @@ mod tests {
         let queue = WsSendQueue::new(2, 8);
         queue.try_send(Message::text("held")).unwrap();
         let in_flight = queue.take_next().unwrap();
-        let observations = Arc::new(AtomicUsize::new(0));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let observations = Arc::new(Atomic::<usize>::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let payload = Bytes::from_owner(ReentrantOwner {
             data: vec![1, 2, 3],
             queue: queue.clone(),
@@ -389,12 +388,12 @@ mod tests {
         });
         queue.try_send(Message::Binary(payload)).unwrap();
         queue.close();
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
-        assert_eq!(observations.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
+        assert_eq!(observations.load_seq_cst(), 1);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue.try_send(Message::text("x")), Err(WsSendError::Closed));
         queue.close();
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         queue.finish_message(message_size(&in_flight));
         drop(in_flight);
         assert!(queue.is_empty());
@@ -403,7 +402,7 @@ mod tests {
 
     #[test]
     fn test_shared_payload_owner_lives_until_in_flight_message_finishes() {
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let bytes = Bytes::from_owner(Owner {
             data: vec![0; 1024 * 1024],
             drops: drops.clone(),
@@ -415,12 +414,12 @@ mod tests {
         queue.try_send(Message::Binary(payload)).unwrap();
         let message = queue.take_next().unwrap();
         queue.close();
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert_eq!(queue.state.lock().unwrap().queued_bytes, 1);
 
         queue.finish_message(message_size(&message));
         drop(message);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(queue.is_empty());
         assert_eq!(queue.state.lock().unwrap().queued_bytes, 0);
     }

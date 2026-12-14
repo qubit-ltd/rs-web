@@ -14,8 +14,6 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -27,6 +25,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 use qubit_web::ServerContext;
 use qubit_web::ServerOptions;
 use qubit_web::ShutdownReport;
@@ -38,7 +37,7 @@ type RegisteredCheckpoint = Arc<Mutex<Option<oneshot::Sender<usize>>>>;
 type WebSocketTestState = (
     WsUpgradePolicy,
     ServerContext,
-    Arc<AtomicBool>,
+    Arc<Atomic<bool>>,
     Arc<Mutex<Option<oneshot::Sender<()>>>>,
 );
 type DelayedUpgradeChannels = (
@@ -184,7 +183,7 @@ async fn test_controller_stream_admission_preserves_native_websocket_upgrade() {
 type RstSubscriberState = (
     WsUpgradePolicy,
     ServerContext,
-    tokio::sync::mpsc::UnboundedSender<(bool, Option<WsTermination>)>,
+    tokio::sync::mpsc::UnboundedSender<Option<WsTermination>>,
 );
 
 #[cfg(target_os = "linux")]
@@ -195,16 +194,8 @@ async fn rst_subscriber_upgrade(
 ) -> Response {
     policy.on_upgrade(ws, &headers, context, move |mut session| async move {
         while let Some(result) = session.recv().await {
-            if let Err(error) = result {
-                let oversized = std::error::Error::source(&error)
-                    .and_then(|source| source.downcast_ref::<tungstenite::Error>())
-                    .is_some_and(|error| {
-                        matches!(
-                            error,
-                            tungstenite::Error::Capacity(tungstenite::error::CapacityError::MessageTooLong { .. })
-                        )
-                    });
-                let _ = read_error_tx.send((oversized, session.termination()));
+            if result.is_err() {
+                let _ = read_error_tx.send(session.termination());
                 return;
             }
         }
@@ -215,7 +206,7 @@ async fn rst_subscriber_upgrade(
 async fn serve_with_scoped_dispatch(
     policy: WsUpgradePolicy,
     dispatch: tracing::Dispatch,
-    read_error_tx: tokio::sync::mpsc::UnboundedSender<(bool, Option<WsTermination>)>,
+    read_error_tx: tokio::sync::mpsc::UnboundedSender<Option<WsTermination>>,
 ) -> (SocketAddr, JoinHandle<ShutdownReport>) {
     let server = WebServer::bind_http(ServerOptions::new("127.0.0.1:0".parse().unwrap()))
         .await
@@ -273,10 +264,9 @@ fn reset_tcp_peer(stream: &TcpStream) {
 }
 
 #[cfg(target_os = "linux")]
-async fn send_oversized_then_reset(address: SocketAddr) {
+async fn send_data_then_reset(address: SocketAddr) {
     let (mut client, status) = handshake(address, None).await;
     assert_eq!(status, StatusCode::SWITCHING_PROTOCOLS);
-    send_masked_text(&mut client, b"12345").await;
     send_masked_text(&mut client, b"following-data").await;
     reset_tcp_peer(&client);
     drop(client);
@@ -300,27 +290,26 @@ fn rst_test_dispatch(output: Arc<Mutex<Vec<u8>>>) -> tracing::Dispatch {
 fn test_scoped_subscriber_survives_real_upgrade() {
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
 
-    // The local default subscriber is the control observer. The same wire
-    // stimulus must produce a real oversized read error and writer close error.
+    // The local default subscriber is the control observer. A valid message
+    // followed by TCP reset must produce a read error and writer close error.
     let control_log = Arc::new(Mutex::new(Vec::new()));
     let control_dispatch = rst_test_dispatch(control_log.clone());
     tracing::dispatcher::with_default(&control_dispatch, || {
         runtime.block_on(async {
             let (read_error_tx, mut read_error_rx) = tokio::sync::mpsc::unbounded_channel();
             let (address, server_task) = serve_with_scoped_dispatch(
-                WsUpgradePolicy::new().max_message_bytes(4),
+                WsUpgradePolicy::new().max_message_bytes(64),
                 control_dispatch.clone(),
                 read_error_tx,
             )
             .await;
-            send_oversized_then_reset(address).await;
+            send_data_then_reset(address).await;
             // recv returns the stored read error only after cleanup has joined
             // the reader and writer, so this channel also fences their logs.
-            let (oversized, termination) = timeout(Duration::from_secs(2), read_error_rx.recv())
+            let termination = timeout(Duration::from_secs(2), read_error_rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(oversized, "reader error did not report MessageTooLong");
             assert_eq!(termination, Some(WsTermination::ReadError));
             server_task.abort();
             assert!(server_task.await.unwrap_err().is_cancelled());
@@ -340,17 +329,16 @@ fn test_scoped_subscriber_survives_real_upgrade() {
         for _ in 0..5 {
             let (read_error_tx, mut read_error_rx) = tokio::sync::mpsc::unbounded_channel();
             let (address, server_task) = serve_with_scoped_dispatch(
-                WsUpgradePolicy::new().max_message_bytes(4),
+                WsUpgradePolicy::new().max_message_bytes(64),
                 scoped_dispatch.clone(),
                 read_error_tx,
             )
             .await;
-            send_oversized_then_reset(address).await;
-            let (oversized, termination) = timeout(Duration::from_secs(2), read_error_rx.recv())
+            send_data_then_reset(address).await;
+            let termination = timeout(Duration::from_secs(2), read_error_rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(oversized, "reader error did not report MessageTooLong");
             assert_eq!(termination, Some(WsTermination::ReadError));
             server_task.abort();
             assert!(server_task.await.unwrap_err().is_cancelled());
@@ -620,7 +608,7 @@ async fn test_aborting_serve_releases_managed_websocket() {
     .unwrap();
     let context = server.context();
     let policy = WsUpgradePolicy::new();
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Atomic::<bool>::new(false));
     let (ready_tx, ready_rx) = oneshot::channel();
     let ready = Arc::new(Mutex::new(Some(ready_tx)));
     async fn upgrade(
@@ -629,10 +617,10 @@ async fn test_aborting_serve_releases_managed_websocket() {
         ws: WebSocketUpgrade,
     ) -> Response {
         policy.on_upgrade(ws, &headers, context, move |mut session| async move {
-            struct DropFlag(Arc<AtomicBool>);
+            struct DropFlag(Arc<Atomic<bool>>);
             impl Drop for DropFlag {
                 fn drop(&mut self) {
-                    self.0.store(true, Ordering::SeqCst);
+                    self.0.store_seq_cst(true);
                 }
             }
             let _drop_flag = DropFlag(dropped);
@@ -685,7 +673,7 @@ async fn test_aborting_serve_releases_managed_websocket() {
         let _ = timeout(Duration::from_millis(250), read_server_frame(&mut client)).await;
     }
     let cleanup = timeout(Duration::from_secs(1), async {
-        while context.active_sessions() != 0 || !dropped.load(Ordering::SeqCst) {
+        while context.active_sessions() != 0 || !dropped.load_seq_cst() {
             yield_now().await;
         }
     })

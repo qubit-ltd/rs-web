@@ -12,8 +12,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
@@ -21,6 +19,7 @@ use std::time::Duration;
 use axum::extract::ws::Message;
 use axum::http::StatusCode;
 use futures_util::Sink;
+use qubit_atomic::Atomic;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -264,7 +263,7 @@ pub(super) async fn assert_writer_failure(point: FailurePoint) {
         shutdown: shutdown.clone(),
         server_shutdown: CancellationToken::new(),
         termination: termination.clone(),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1011)),
+        close_code: Arc::new(Atomic::<u16>::new(1011)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -374,7 +373,7 @@ pub(super) async fn assert_peer_close_flush_failure(branch: PeerCloseFlushBranch
         shutdown: shutdown.clone(),
         server_shutdown: CancellationToken::new(),
         termination: termination.clone(),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1000)),
+        close_code: Arc::new(Atomic::<u16>::new(1000)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_secs(1),
@@ -389,7 +388,7 @@ pub(super) async fn assert_peer_close_flush_failure(branch: PeerCloseFlushBranch
     } else if matches!(branch, PeerCloseFlushBranch::Notify) {
         PeerCloseFailingSink::NotifyThenFail {
             started: control_flush_started.clone(),
-            polls: AtomicUsize::new(0),
+            polls: Atomic::<usize>::new(0),
         }
     } else {
         PeerCloseFailingSink::Ready
@@ -459,7 +458,7 @@ pub(super) async fn assert_peer_close_flush_failure(branch: PeerCloseFlushBranch
 pub(super) enum PeerCloseFailingSink {
     Ready,
     Sending { reached: Arc<Notify> },
-    NotifyThenFail { started: Arc<Notify>, polls: AtomicUsize },
+    NotifyThenFail { started: Arc<Notify>, polls: Atomic<usize> },
 }
 
 impl Sink<Message> for PeerCloseFailingSink {
@@ -476,7 +475,7 @@ impl Sink<Message> for PeerCloseFailingSink {
     }
     fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         if let Self::NotifyThenFail { started, polls } = &mut *self
-            && polls.fetch_add(1, Ordering::SeqCst) == 0
+            && polls.seq_cst().fetch_inc() == 0
         {
             started.notify_one();
             return Poll::Pending;
@@ -552,7 +551,7 @@ pub(super) async fn assert_close_failure_reports(operation: &str, fail_send: boo
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
         shutdown,
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -675,19 +674,19 @@ impl Sink<Message> for SuccessfulSink {
 
 pub(super) struct PendingSend {
     pub(super) pending_flush: Arc<Notify>,
-    pub(super) flush_polls: Arc<AtomicUsize>,
+    pub(super) flush_polls: Arc<Atomic<usize>>,
 }
 
 pub(super) struct PendingReady {
     pub(super) pending_ready: Arc<Notify>,
-    pub(super) ready_polls: Arc<AtomicUsize>,
+    pub(super) ready_polls: Arc<Atomic<usize>>,
 }
 
 impl Sink<Message> for PendingReady {
     type Error = std::io::Error;
 
     fn poll_ready(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        if self.ready_polls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.ready_polls.seq_cst().fetch_inc() == 0 {
             self.pending_ready.notify_one();
         }
         Poll::Pending
@@ -718,7 +717,7 @@ impl Sink<Message> for PendingSend {
     }
 
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        if self.flush_polls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.flush_polls.seq_cst().fetch_inc() == 0 {
             self.pending_flush.notify_one();
         }
         Poll::Pending
@@ -732,7 +731,7 @@ impl Sink<Message> for PendingSend {
 pub(super) async fn assert_pending_send_times_out_after_one_idle_window<S>(
     sink: S,
     pending: Arc<Notify>,
-    poll_count: Arc<AtomicUsize>,
+    poll_count: Arc<Atomic<usize>>,
 ) where
     S: Sink<Message> + Unpin + Send + 'static,
 {
@@ -760,7 +759,7 @@ pub(super) async fn assert_pending_send_times_out_after_one_idle_window<S>(
         shutdown: shutdown.clone(),
         server_shutdown: CancellationToken::new(),
         termination: termination.clone(),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1001)),
+        close_code: Arc::new(Atomic::<u16>::new(1001)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: None,
         shutdown_timeout: Duration::from_millis(100),
@@ -784,7 +783,7 @@ pub(super) async fn assert_pending_send_times_out_after_one_idle_window<S>(
 
     pending.notified().await;
     assert_eq!(
-        poll_count.load(Ordering::SeqCst),
+        poll_count.load_seq_cst(),
         1,
         "sink reached its controlled Pending point"
     );
@@ -810,11 +809,7 @@ pub(super) async fn assert_pending_send_times_out_after_one_idle_window<S>(
             "a pending write remains alive before its absolute deadline"
         );
         assert_eq!(queue.len(), 1, "the write has made no completion progress");
-        assert_eq!(
-            poll_count.load(Ordering::SeqCst),
-            1,
-            "no new sink poll or completion occurred"
-        );
+        assert_eq!(poll_count.load_seq_cst(), 1, "no new sink poll or completion occurred");
         assert!(
             !shutdown.is_cancelled(),
             "pending write did not cancel before its deadline"
@@ -917,7 +912,7 @@ pub(super) async fn assert_notify_flush_peer_close(
         shutdown: shutdown.clone(),
         server_shutdown: shutdown.clone(),
         termination: Arc::new(crate::ws::internal::TerminationState::default()),
-        close_code: Arc::new(std::sync::atomic::AtomicU16::new(1000)),
+        close_code: Arc::new(Atomic::<u16>::new(1000)),
         close_deadline: Arc::new(std::sync::Mutex::new(None)),
         server_deadline: server_deadline.map(|deadline| Arc::new(std::sync::Mutex::new(Some(deadline)))),
         shutdown_timeout: Duration::from_millis(100),

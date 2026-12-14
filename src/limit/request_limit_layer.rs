@@ -10,8 +10,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -22,6 +20,7 @@ use axum::middleware::Next;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::http_limits::HttpLimits;
@@ -175,7 +174,7 @@ fn enforce_limits(State(state): State<LimitState>, request: Request<Body>, next:
             Err(_) => return WebRejection::CapacityExceeded.into_response(),
         };
         let observation = request.extensions().get::<Arc<BodyObservation>>().cloned();
-        let exceeded = Arc::new(AtomicBool::new(false));
+        let exceeded = Arc::new(Atomic::new(false));
         let request = limit_request_body(request, state.max_body_bytes, exceeded.clone());
         let deadline = state.request_timeout;
         let Some(deadline_at) = tokio::time::Instant::now().checked_add(deadline) else {
@@ -221,7 +220,7 @@ fn body_exceeds_limit(request: &Request<Body>, maximum: usize) -> bool {
 /// # Returns
 ///
 /// The same request with a body wrapper that reports an over-limit frame.
-fn limit_request_body(request: Request<Body>, maximum: usize, exceeded: Arc<AtomicBool>) -> Request<Body> {
+fn limit_request_body(request: Request<Body>, maximum: usize, exceeded: Arc<Atomic<bool>>) -> Request<Body> {
     request.map(|inner| internal::limit_request_body(inner, maximum, exceeded))
 }
 
@@ -244,12 +243,12 @@ async fn run_limited_request(
     next: Next,
     request: Request<Body>,
     permit: OwnedSemaphorePermit,
-    exceeded: Arc<AtomicBool>,
+    exceeded: Arc<Atomic<bool>>,
     deadline: tokio::time::Instant,
     observation: Option<Arc<BodyObservation>>,
 ) -> Result<Response, WebRejection> {
     let response = next.run(request).await;
-    if exceeded.load(Ordering::Acquire) {
+    if exceeded.load() {
         return Err(WebRejection::BodyTooLarge);
     }
     Ok(response.map(|body| {

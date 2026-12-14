@@ -6,7 +6,7 @@ version = "0.3.3"
 name = "qubit-web"
 version.workspace = true
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-web"
@@ -98,6 +98,7 @@ qubit-web-macros = { version = "^0.3", path = "macros" }
 qubit-json = { version = "^0.12", optional = true }
 qubit-budget = { version = "^0.10", features = ["json"], optional = true }
 qubit-config = { version = "^0.16", path = "../rs-config", default-features = false, optional = true }
+qubit-atomic = { version = "0.19", path = "../rs-atomic" }
 
 [dev-dependencies]
 futures-util = "^0.3"

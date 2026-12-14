@@ -21,8 +21,6 @@ use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 #[cfg(all(feature = "tls", feature = "ws"))]
 use std::sync::mpsc::Receiver;
 #[cfg(all(feature = "tls", feature = "ws"))]
@@ -44,6 +42,7 @@ use axum::http::HeaderMap;
 #[cfg(feature = "ws")]
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 #[cfg(feature = "ws")]
 use qubit_web::ServerContext;
 use qubit_web::ServerOptions;
@@ -564,14 +563,14 @@ async fn test_serves_the_same_router_over_a_real_https_connection() {
 
 #[tokio_test]
 async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let route_count = Arc::clone(&handled);
     let app = Router::new().route(
         "/health",
         get(move || {
             let handled = Arc::clone(&route_count);
             async move {
-                handled.fetch_add(1, Ordering::SeqCst);
+                handled.seq_cst().fetch_inc();
                 "tls-ok"
             }
         }),
@@ -645,7 +644,7 @@ async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
     .await;
     assert!(String::from_utf8_lossy(&recovered).starts_with("HTTP/1.1 200"));
     assert_eq!(
-        handled.load(Ordering::SeqCst),
+        handled.load_seq_cst(),
         2,
         "oversized request must not enter the handler"
     );
@@ -670,14 +669,14 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
         .unwrap();
     let server = WebServer::bind_https(options, tls).await.expect("HTTPS listener binds");
     let address = server.local_addr();
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let handled_route = handled.clone();
     let app = Router::new().route(
         "/health",
         get(move || {
             let handled = handled_route.clone();
             async move {
-                handled.fetch_add(1, Ordering::SeqCst);
+                handled.seq_cst().fetch_inc();
                 "tls-limited"
             }
         }),
@@ -714,7 +713,7 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
             .is_err(),
         "the second HTTPS request must wait while the first TLS handshake owns the permit"
     );
-    assert_eq!(handled.load(Ordering::SeqCst), 0);
+    assert_eq!(handled.load_seq_cst(), 0);
 
     drop(slow_handshake);
     let response = time::timeout(Duration::from_secs(3), &mut response_rx)
@@ -723,7 +722,7 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
         .expect("HTTPS client task should send its response");
     assert!(response.starts_with("HTTP/1.1 200"), "unexpected response: {response}");
     assert!(response.ends_with("tls-limited"), "unexpected response: {response}");
-    assert_eq!(handled.load(Ordering::SeqCst), 1);
+    assert_eq!(handled.load_seq_cst(), 1);
 
     let _ = shutdown_tx.send(());
     assert!(serving.await.unwrap().unwrap().graceful);
@@ -790,14 +789,14 @@ async fn test_shutdown_cancels_pending_tls_handshake() {
         .with_shutdown_timeout(Duration::from_secs(1));
     let server = WebServer::bind_https(options, tls).await.expect("HTTPS listener binds");
     let address = server.local_addr();
-    let handled = Arc::new(AtomicUsize::new(0));
+    let handled = Arc::new(Atomic::<usize>::new(0));
     let handled_route = handled.clone();
     let app = Router::new().route(
         "/health",
         get(move || {
             let handled = handled_route.clone();
             async move {
-                handled.fetch_add(1, Ordering::SeqCst);
+                handled.seq_cst().fetch_inc();
                 "must-not-handle"
             }
         }),
@@ -831,11 +830,7 @@ async fn test_shutdown_cancels_pending_tls_handshake() {
     );
     assert_eq!(report.forced_connections, None);
     assert_eq!(report.unfinished_managed_sessions, 0);
-    assert_eq!(
-        handled.load(Ordering::SeqCst),
-        0,
-        "TLS handshake must not reach HTTP handler"
-    );
+    assert_eq!(handled.load_seq_cst(), 0, "TLS handshake must not reach HTTP handler");
 }
 
 async fn read_server_hello(stream: &mut TokioTcpStream) {

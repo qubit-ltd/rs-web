@@ -6,9 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 use tokio_util::sync::CancellationToken;
 
 use crate::SessionGuard;
@@ -16,7 +15,7 @@ use crate::SessionGuard;
 /// Owns the counters and cancellation state for one admitted SSE response.
 pub(in crate::sse) struct SseConnectionGuard {
     /// Shared policy connection count decremented on drop.
-    active_connections: Arc<AtomicUsize>,
+    active_connections: Arc<Atomic<usize>>,
     /// Server session count guard released when this reservation ends.
     session: Option<SessionGuard>,
     /// Producer token cancelled after the response stream ends or drops.
@@ -34,7 +33,7 @@ impl SseConnectionGuard {
     /// * `cancellation` - Producer cancellation token cancelled when the
     ///   response stream ends or is dropped and this guard is released.
     pub(in crate::sse) fn new(
-        active_connections: Arc<AtomicUsize>,
+        active_connections: Arc<Atomic<usize>>,
         session: SessionGuard,
         cancellation: CancellationToken,
     ) -> Self {
@@ -49,7 +48,7 @@ impl SseConnectionGuard {
 impl Drop for SseConnectionGuard {
     /// Releases the resources owned by this guard.
     fn drop(&mut self) {
-        self.active_connections.fetch_sub(1, Ordering::AcqRel);
+        self.active_connections.fetch_dec();
         self.session.take();
         self.cancellation.cancel();
     }

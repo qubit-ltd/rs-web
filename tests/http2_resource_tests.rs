@@ -16,8 +16,6 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::process::Command;
 use std::process::Stdio;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -25,6 +23,7 @@ use axum::response::sse::Event;
 use axum::response::sse::Sse;
 use axum::routing::get;
 use futures_util::stream;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::WebServer;
 use tokio::io::AsyncReadExt;
@@ -39,8 +38,8 @@ use tokio::time;
 type ServingTask = JoinHandle<Result<qubit_web::ShutdownReport, qubit_web::WebServerError>>;
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-static SSE_PROGRESS: AtomicU64 = AtomicU64::new(0);
-static SERVICE_HEARTBEAT: AtomicU64 = AtomicU64::new(0);
+static SSE_PROGRESS: Atomic<u64> = Atomic::<u64>::const_new(0);
+static SERVICE_HEARTBEAT: Atomic<u64> = Atomic::<u64>::const_new(0);
 
 async fn start_server() -> (SocketAddr, oneshot::Sender<()>, ServingTask) {
     let app = Router::new()
@@ -284,7 +283,8 @@ async fn make_clients(address: SocketAddr, state: &str, count: usize) -> Vec<Hel
                 });
             }
             "incomplete" => {
-                // Complete valid HPACK fields, but deliberately leave END_HEADERS clear.
+                // Complete valid HPACK fields, but deliberately leave
+                // END_HEADERS clear.
                 send_headers(&mut writer, (index as u32 * 2) + 1, false, HEALTH_HEADERS).await;
                 clients.push(HeldClient::Http2 {
                     _reader: reader,
@@ -379,14 +379,14 @@ fn append_hpack_string(output: &mut Vec<u8>, value: &[u8]) {
 
 #[tokio::test]
 async fn test_cleartext_http2_header_list_budget_rejects_oversized_request_and_recovers() {
-    let handler_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handler_calls = std::sync::Arc::new(Atomic::<usize>::new(0));
     let calls = handler_calls.clone();
     let app = Router::new().route(
         "/health",
         get(move || {
             let calls = calls.clone();
             async move {
-                calls.fetch_add(1, Ordering::Relaxed);
+                calls.relaxed().fetch_inc();
                 "ok"
             }
         }),
@@ -430,7 +430,7 @@ async fn test_cleartext_http2_header_list_budget_rejects_oversized_request_and_r
     .expect("oversized request rejection deadline");
     assert!(rejected, "oversized HTTP/2 request was not rejected before timeout");
     assert_eq!(
-        handler_calls.load(Ordering::Relaxed),
+        handler_calls.load_relaxed(),
         0,
         "oversized request reached the route handler"
     );
@@ -478,7 +478,7 @@ async fn test_resource_service_child() {
         get(|| async {
             let events = stream::unfold(0_u64, |index| async move {
                 time::sleep(Duration::from_millis(100)).await;
-                SSE_PROGRESS.fetch_add(1, Ordering::Relaxed);
+                SSE_PROGRESS.relaxed().fetch_inc();
                 Some((
                     Ok::<_, std::convert::Infallible>(Event::default().data(index.to_string())),
                     index + 1,
@@ -500,11 +500,8 @@ async fn test_resource_service_child() {
         let mut interval = time::interval(Duration::from_secs(1));
         loop {
             interval.tick().await;
-            let _ = fs::write(&progress, SSE_PROGRESS.load(Ordering::Relaxed).to_string());
-            let _ = fs::write(
-                &heartbeat_file,
-                SERVICE_HEARTBEAT.fetch_add(1, Ordering::Relaxed).to_string(),
-            );
+            let _ = fs::write(&progress, SSE_PROGRESS.load_relaxed().to_string());
+            let _ = fs::write(&heartbeat_file, SERVICE_HEARTBEAT.relaxed().fetch_inc().to_string());
         }
     });
     let verify = child_path(&dir, "verify-recovery");
@@ -704,7 +701,8 @@ async fn test_investigates_incomplete_h2_headers_with_active_sse() {
     let (address, shutdown, serving) = start_server().await;
     let (mut reader, mut writer) = begin_h2(address).await;
 
-    // Baseline: complete SSE request headers, then confirm its response advances.
+    // Baseline: complete SSE request headers, then confirm its response
+    // advances.
     send_headers(&mut writer, 1, true, EVENTS_HEADERS).await;
     assert!(
         read_until_stream_data(&mut reader, 1).await,
@@ -838,8 +836,8 @@ async fn test_incomplete_h2_header_block_on_idle_connection_waits_for_continuati
         }
     }
 
-    // With the connection otherwise idle, an incomplete stream produces no response
-    // frame.
+    // With the connection otherwise idle, an incomplete stream produces no
+    // response frame.
     send_headers(&mut writer, 3, false, b"\x82").await;
     let idle_observation = time::timeout(Duration::from_millis(300), read_frame(&mut reader)).await;
     assert!(
