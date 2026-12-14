@@ -11,11 +11,10 @@
 //! transport polling. Run with `cargo test --locked --test
 //! transport_backpressure_tests -- --ignored --nocapture`.
 
+use qubit_atomic::Atomic;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -86,9 +85,9 @@ impl Drop for RunningServer {
 struct BodySignals {
     created: Notify,
     dropped: Notify,
-    polls: AtomicUsize,
-    bytes: AtomicUsize,
-    sse_events: AtomicUsize,
+    polls: Atomic<usize>,
+    bytes: Atomic<usize>,
+    sse_events: Atomic<usize>,
 }
 
 impl BodySignals {
@@ -96,9 +95,9 @@ impl BodySignals {
         Arc::new(Self {
             created: Notify::new(),
             dropped: Notify::new(),
-            polls: AtomicUsize::new(0),
-            bytes: AtomicUsize::new(0),
-            sse_events: AtomicUsize::new(0),
+            polls: Atomic::new(0),
+            bytes: Atomic::new(0),
+            sse_events: Atomic::new(0),
         })
     }
 }
@@ -135,9 +134,9 @@ async fn start_server(signals: Arc<BodySignals>) -> (SocketAddr, RunningServer) 
                                 if index >= MAX_DATA {
                                     return None;
                                 }
-                                signals.polls.fetch_add(1, Ordering::SeqCst);
+                                signals.polls.seq_cst().fetch_inc();
                                 let count = (MAX_DATA - index).min(1024);
-                                signals.bytes.fetch_add(count, Ordering::SeqCst);
+                                signals.bytes.seq_cst().fetch_add(count);
                                 Some((
                                     Ok::<_, io::Error>(Bytes::from(vec![b'x'; count])),
                                     (index + count, guard),
@@ -161,7 +160,7 @@ async fn start_server(signals: Arc<BodySignals>) -> (SocketAddr, RunningServer) 
                         let signals = signals.clone();
                         async move {
                             time::sleep(Duration::from_millis(30)).await;
-                            signals.sse_events.fetch_add(1, Ordering::SeqCst);
+                            signals.sse_events.seq_cst().fetch_inc();
                             Some((
                                 Ok::<_, std::convert::Infallible>(Event::default().data(format!("tick-{index}"))),
                                 index + 1,
@@ -373,7 +372,7 @@ async fn zero_window_timeout_and_reset_case() {
     // Require evidence that production was polled while sending zero stream
     // credit, and cap bytes to the declared 1 MiB maximum.
     timeout(MAX_WAIT, async {
-        while signals.polls.load(Ordering::SeqCst) == 0 {
+        while signals.polls.load_seq_cst() == 0 {
             time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -382,9 +381,9 @@ async fn zero_window_timeout_and_reset_case() {
     eprintln!(
         "t+{:?}: body polled; produced bytes={}",
         started.elapsed(),
-        signals.bytes.load(Ordering::SeqCst)
+        signals.bytes.load_seq_cst()
     );
-    assert!(signals.bytes.load(Ordering::SeqCst) <= MAX_DATA);
+    assert!(signals.bytes.load_seq_cst() <= MAX_DATA);
     timeout(MAX_WAIT, signals.dropped.notified())
         .await
         .expect("request deadline drops producer");
@@ -447,8 +446,8 @@ async fn zero_window_timeout_and_reset_case() {
     assert!(Instant::now() <= total_deadline, "whole experiment exceeded 10 seconds");
     eprintln!(
         "body polls={} produced_bytes={} health_before_reset={} health_after_reset={recovered}",
-        signals.polls.load(Ordering::SeqCst),
-        signals.bytes.load(Ordering::SeqCst),
+        signals.polls.load_seq_cst(),
+        signals.bytes.load_seq_cst(),
         health_before_reset,
     );
     assert!(
@@ -486,7 +485,7 @@ async fn consuming_or_resuming_case() {
         .expect("large body created");
     assert!(await_response_headers(&mut reader, &mut writer, 1, Instant::now() + MAX_WAIT).await);
     assert!(
-        signals.polls.load(Ordering::SeqCst) > 0,
+        signals.polls.load_seq_cst() > 0,
         "server body must be polled before resume"
     );
     let mut window_update = Vec::with_capacity(4);
@@ -576,7 +575,7 @@ async fn active_sse_and_disconnect_case() {
     .expect("SSE should remain active beyond the short-request deadline")
     .expect("read SSE data after short-request deadline");
     assert!(sse_after_short_deadline > 0);
-    assert!(signals.sse_events.load(Ordering::SeqCst) > 0);
+    assert!(signals.sse_events.load_seq_cst() > 0);
 
     // Closing the connection, without a stream reset, must release its
     // transport permit so a health handler on the next connection can enter.

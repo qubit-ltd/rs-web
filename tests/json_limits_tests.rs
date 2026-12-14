@@ -7,13 +7,12 @@
 // =============================================================================
 #![cfg(feature = "json")]
 
+use qubit_atomic::Atomic;
 use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
@@ -45,7 +44,7 @@ use tower::ServiceExt;
 
 struct CountingOwner {
     bytes: Vec<u8>,
-    active: Arc<AtomicUsize>,
+    active: Arc<Atomic<usize>>,
 }
 
 struct MustNotPollBody;
@@ -63,8 +62,8 @@ impl HttpBody for MustNotPollBody {
 }
 
 impl CountingOwner {
-    fn new(bytes: Vec<u8>, active: Arc<AtomicUsize>) -> Self {
-        active.fetch_add(1, Ordering::SeqCst);
+    fn new(bytes: Vec<u8>, active: Arc<Atomic<usize>>) -> Self {
+        active.seq_cst().fetch_inc();
         Self { bytes, active }
     }
 }
@@ -77,14 +76,14 @@ impl AsRef<[u8]> for CountingOwner {
 
 impl Drop for CountingOwner {
     fn drop(&mut self) {
-        self.active.fetch_sub(1, Ordering::SeqCst);
+        self.active.seq_cst().fetch_dec();
     }
 }
 
 struct OwnerFramesBody {
     bytes: &'static [u8],
     index: usize,
-    active: Arc<AtomicUsize>,
+    active: Arc<Atomic<usize>>,
     owners_live_before_frame: Arc<Mutex<Vec<usize>>>,
 }
 
@@ -102,7 +101,7 @@ impl HttpBody for OwnerFramesBody {
         self.owners_live_before_frame
             .lock()
             .unwrap()
-            .push(self.active.load(Ordering::SeqCst));
+            .push(self.active.load_seq_cst());
         let byte = self.bytes[self.index];
         self.index += 1;
         let owner = CountingOwner::new(vec![byte], self.active.clone());
@@ -112,7 +111,7 @@ impl HttpBody for OwnerFramesBody {
 
 fn owner_frames_body(
     bytes: &'static [u8],
-    active: Arc<AtomicUsize>,
+    active: Arc<Atomic<usize>>,
     owners_live_before_frame: Arc<Mutex<Vec<usize>>>,
 ) -> Body {
     Body::new(OwnerFramesBody {
@@ -131,7 +130,7 @@ enum ScriptedFrame {
 
 struct ScriptedBody {
     frames: VecDeque<ScriptedFrame>,
-    active: Arc<AtomicUsize>,
+    active: Arc<Atomic<usize>>,
 }
 
 impl HttpBody for ScriptedBody {
@@ -157,7 +156,7 @@ impl HttpBody for ScriptedBody {
 }
 
 struct PendingOwnerBody {
-    active: Arc<AtomicUsize>,
+    active: Arc<Atomic<usize>>,
     pending: Arc<Notify>,
     dropped: Arc<Notify>,
     state: u8,
@@ -503,7 +502,7 @@ async fn test_overflowing_declared_json_length_falls_back_to_body_read() {
 #[tokio::test]
 async fn test_fragmented_json_releases_prior_frame_owners() {
     const JSON: &[u8] = b"12345678";
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let owners_live_before_frame = Arc::new(Mutex::new(Vec::new()));
     let limits = JsonLimits::default().with_max_input_bytes(8).unwrap();
     let response = Router::new()
@@ -524,7 +523,7 @@ async fn test_fragmented_json_releases_prior_frame_owners() {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), "12345678");
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
     assert_eq!(
         *owners_live_before_frame.lock().unwrap(),
         vec![0; JSON.len()],
@@ -534,7 +533,7 @@ async fn test_fragmented_json_releases_prior_frame_owners() {
 
 #[tokio::test]
 async fn test_input_budget_stops_at_ninth_frame_without_reading_tenth() {
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let owners_live_before_frame = Arc::new(Mutex::new(Vec::new()));
     let body = owner_frames_body(b"12345678X!", active.clone(), owners_live_before_frame.clone());
     let limits = JsonLimits::default().with_max_input_bytes(8).unwrap();
@@ -554,13 +553,13 @@ async fn test_input_budget_stops_at_ninth_frame_without_reading_tenth() {
             .contains("json_budget_exceeded")
     );
     assert_eq!(owners_live_before_frame.lock().unwrap().len(), 9);
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
 }
 
 #[tokio::test]
 async fn test_body_read_failure_after_data_is_private_and_releases_owners() {
     let sentinel = "private-read-error-sentinel";
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let body = Body::new(ScriptedBody {
         frames: VecDeque::from([ScriptedFrame::Data(b"42"), ScriptedFrame::Error(sentinel)]),
         active: active.clone(),
@@ -581,12 +580,12 @@ async fn test_body_read_failure_after_data_is_private_and_releases_owners() {
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(body.contains("json_body_read_failed"));
     assert!(!body.contains(sentinel));
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
 }
 
 #[tokio::test]
 async fn test_empty_data_frames_and_trailers_do_not_change_json_input() {
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let body = Body::new(ScriptedBody {
         frames: VecDeque::from([
             ScriptedFrame::Data(b""),
@@ -610,12 +609,12 @@ async fn test_empty_data_frames_and_trailers_do_not_change_json_input() {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), "42");
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
 }
 
 #[tokio::test]
 async fn test_empty_data_only_is_invalid_json() {
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let body = Body::new(ScriptedBody {
         frames: VecDeque::from([ScriptedFrame::Data(b""), ScriptedFrame::Data(b"")]),
         active: active.clone(),
@@ -634,12 +633,12 @@ async fn test_empty_data_only_is_invalid_json() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert!(String::from_utf8(body.to_vec()).unwrap().contains("invalid_json"));
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
 }
 
 #[tokio::test]
 async fn test_cancelling_fragmented_json_releases_body_and_frame_owner() {
-    let active = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(Atomic::new(0));
     let pending = Arc::new(Notify::new());
     let dropped = Arc::new(Notify::new());
     let body = Body::new(PendingOwnerBody {
@@ -659,7 +658,7 @@ async fn test_cancelling_fragmented_json_releases_body_and_frame_owner() {
 
     assert!(result.unwrap_err().is_cancelled());
     dropped.notified().await;
-    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert_eq!(active.load_seq_cst(), 0);
 }
 
 #[tokio::test]
@@ -754,7 +753,7 @@ async fn test_stream_admission_replay_works_with_bounded_json() {
         .layer(StreamAdmissionLayer::new(admission));
     let body = Body::new(ScriptedBody {
         frames: VecDeque::from([ScriptedFrame::Data(b"42"), ScriptedFrame::Trailers]),
-        active: Arc::new(AtomicUsize::new(0)),
+        active: Arc::new(Atomic::new(0)),
     });
     let response = trailers
         .oneshot(
