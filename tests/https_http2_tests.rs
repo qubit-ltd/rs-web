@@ -7,7 +7,6 @@
 // =============================================================================
 #![cfg(feature = "tls")]
 
-use qubit_atomic::Atomic;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,6 +23,7 @@ use hyper::body::Incoming;
 use hyper::client::conn::http2;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::rt::TokioIo;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::ShutdownReport;
 use qubit_web::TlsConfig;

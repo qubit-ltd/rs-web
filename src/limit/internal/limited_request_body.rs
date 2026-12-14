@@ -7,12 +7,12 @@
 // =============================================================================
 //! Internal request and response body wrappers for request limits.
 
-use qubit_atomic::Atomic;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::body::Bytes;
+use qubit_atomic::Atomic;
 
 /// Request body wrapper that rejects data after the configured byte budget.
 struct LimitedRequestBody {

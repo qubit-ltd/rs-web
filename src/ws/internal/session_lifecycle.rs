@@ -7,9 +7,9 @@
 // =============================================================================
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::Router;
@@ -19,6 +18,7 @@ use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 use tokio::sync::Notify;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;

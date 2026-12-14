@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,6 +25,7 @@ use axum::routing::post;
 use futures_core::Stream;
 use http_body_util::BodyExt;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use qubit_web::StreamAdmissionLayer;
 use qubit_web::StreamAdmissionLimits;
 use qubit_web::WebRejection;

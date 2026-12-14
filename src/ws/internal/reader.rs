@@ -176,9 +176,7 @@ pub(in crate::ws) async fn reader_loop(
             Ok(Some(Err(error))) => {
                 lifecycle.termination.record(WsTermination::ReadError);
                 queue.close();
-                lifecycle
-                    .close_code
-                    .store(close_code_for_read_error(&error));
+                lifecycle.close_code.store(close_code_for_read_error(&error));
                 inbound_state.record_read_error(error);
                 lifecycle.shutdown.cancel();
                 if deadline.is_none() {

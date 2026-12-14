@@ -19,7 +19,8 @@ const FIXTURES: &[&str] = &[
 #[test]
 fn test_macro_consumers_compile_with_dependency_names() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // Keep nested Cargo builds under the parent test's isolated target directory.
+    // Keep nested Cargo builds under the parent test's isolated target
+    // directory.
     let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("macro-consumers");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
 

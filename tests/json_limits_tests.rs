@@ -7,7 +7,6 @@
 // =============================================================================
 #![cfg(feature = "json")]
 
-use qubit_atomic::Atomic;
 use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
@@ -29,6 +28,7 @@ use axum::response::Response;
 use axum::routing::post;
 use futures_util::stream;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use qubit_web::StreamAdmissionLayer;
 use qubit_web::StreamAdmissionLimits;
 use qubit_web::json::BoundedJson;

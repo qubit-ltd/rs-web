@@ -11,12 +11,12 @@ use std::sync::Arc;
 use std::sync::Barrier;
 use std::task::Context;
 use std::task::Poll;
-use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
 use futures_util::Sink;
 use futures_util::task::noop_waker_ref;
+use qubit_atomic::Atomic;
 use tokio::sync::Notify;
 use tokio::sync::Semaphore;
 use tokio::sync::oneshot;

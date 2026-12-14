@@ -97,7 +97,6 @@ pub(super) async fn finish_serve(
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::collections::VecDeque;
     use std::future::pending;
     use std::io;
@@ -105,6 +104,7 @@ mod tests {
     use std::time::Duration;
 
     use hyper_util::server::graceful::GracefulShutdown;
+    use qubit_atomic::Atomic;
     use tokio::net::TcpListener;
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;

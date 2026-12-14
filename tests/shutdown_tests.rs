@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::future::pending;
 use std::future::poll_fn;
@@ -24,6 +23,7 @@ use futures_core::Stream;
 use hyper::body::Body as HttpBody;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::SessionRegistrationError;
 use qubit_web::SseConnectionPolicy;

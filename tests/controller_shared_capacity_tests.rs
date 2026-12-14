@@ -117,7 +117,8 @@ async fn test_controller_and_native_short_routes_share_body_lifetime_capacity() 
     assert_eq!(accepted.status(), StatusCode::OK);
     drop(accepted);
 
-    // The reverse direction uses the same state after the previous body is dropped.
+    // The reverse direction uses the same state after the previous body is
+    // dropped.
     let native_pending = Router::new()
         .route(
             "/pending",
@@ -175,7 +176,8 @@ async fn test_controller_and_native_stream_routes_share_admission_until_headers(
     release.add_permits(1);
     let response = checked(first).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    // Admission capacity ends at response headers, independently of body lifetime.
+    // Admission capacity ends at response headers, independently of body
+    // lifetime.
     let accepted = checked(app.oneshot(request("/native"))).await.unwrap();
     assert_eq!(accepted.status(), StatusCode::OK);
 }

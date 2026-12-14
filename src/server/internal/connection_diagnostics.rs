@@ -8,7 +8,6 @@
 //! Sampled, privacy-safe connection failure diagnostics for one server run.
 
 use qubit_atomic::Atomic;
-
 use tokio::task::JoinError;
 
 /// Records a panic observed while reaping an owned connection task.
@@ -95,7 +94,6 @@ fn next_sample(counter: &Atomic<u64>) -> Option<u64> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use qubit_atomic::Atomic;
     use std::io;
     use std::io::Write;
     use std::sync::Arc;
@@ -104,6 +102,7 @@ pub(super) mod tests {
     use std::sync::OnceLock;
     use std::thread;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Notify;
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::fmt::MakeWriter;

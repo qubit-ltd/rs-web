@@ -48,8 +48,8 @@ mod tests {
     use std::io::Write;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Notify;
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::fmt::MakeWriter;

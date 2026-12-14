@@ -299,9 +299,10 @@ pub(super) fn message_size(message: &Message) -> usize {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use qubit_atomic::Atomic;
+
     use axum::body::Bytes;
     use axum::extract::ws::Message;
+    use qubit_atomic::Atomic;
 
     use super::WsSendQueue;
     use super::message_size;

@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io;
@@ -27,6 +26,7 @@ use axum::response::Response;
 use axum::routing::post;
 use http_body_util::BodyExt;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use qubit_web::diagnostic::DiagnosticLayer;
 use qubit_web::limit::HttpLimits;
 use qubit_web::limit::LimitState;

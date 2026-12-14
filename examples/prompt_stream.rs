@@ -70,8 +70,8 @@ struct Accepted<'a> {
 }
 
 async fn submit(BoundedJson(input): BoundedJson<PromptInput>) -> Response {
-    // This endpoint only demonstrates bounded JSON transport; it does not run an
-    // agent.
+    // This endpoint only demonstrates bounded JSON transport; it does not run
+    // an agent.
     json_response(
         &Accepted {
             job_id: "demo-1",
@@ -115,8 +115,8 @@ async fn progress(State(state): State<AppState>) -> Response {
 }
 
 async fn websocket(State(state): State<AppState>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    // Demonstration-only authentication. Replace with application middleware and
-    // real identity checks.
+    // Demonstration-only authentication. Replace with application middleware
+    // and real identity checks.
     if headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()) != Some("Bearer demo-only") {
         return StatusCode::UNAUTHORIZED.into_response();
     }

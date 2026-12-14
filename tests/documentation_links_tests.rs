@@ -5,13 +5,14 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+
+use qubit_atomic::Atomic;
 
 #[test]
 fn test_heading_anchors_match_markdown_heading_rules() {

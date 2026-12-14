@@ -150,12 +150,12 @@ where
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::future::pending;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::time::Duration;
 
+    use qubit_atomic::Atomic;
     use tokio::sync::Barrier;
     use tokio::sync::Notify;
     use tokio::sync::oneshot;

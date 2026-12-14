@@ -7,7 +7,6 @@
 // =============================================================================
 //! Middleware enforcing request body, concurrency, and deadline budgets.
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,6 +20,7 @@ use axum::middleware::Next;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use hyper::body::Body as HttpBody;
+use qubit_atomic::Atomic;
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::http_limits::HttpLimits;

@@ -14,12 +14,12 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::task::Context;
 use std::task::Poll;
-use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
 use axum::http::StatusCode;
 use futures_util::Sink;
+use qubit_atomic::Atomic;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -809,11 +809,7 @@ pub(super) async fn assert_pending_send_times_out_after_one_idle_window<S>(
             "a pending write remains alive before its absolute deadline"
         );
         assert_eq!(queue.len(), 1, "the write has made no completion progress");
-        assert_eq!(
-            poll_count.load_seq_cst(),
-            1,
-            "no new sink poll or completion occurred"
-        );
+        assert_eq!(poll_count.load_seq_cst(), 1, "no new sink poll or completion occurred");
         assert!(
             !shutdown.is_cancelled(),
             "pending write did not cancel before its deadline"

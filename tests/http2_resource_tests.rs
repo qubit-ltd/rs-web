@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::fs;
 use std::io;
 use std::io::Write as _;
@@ -24,6 +23,7 @@ use axum::response::sse::Event;
 use axum::response::sse::Sse;
 use axum::routing::get;
 use futures_util::stream;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::WebServer;
 use tokio::io::AsyncReadExt;
@@ -283,7 +283,8 @@ async fn make_clients(address: SocketAddr, state: &str, count: usize) -> Vec<Hel
                 });
             }
             "incomplete" => {
-                // Complete valid HPACK fields, but deliberately leave END_HEADERS clear.
+                // Complete valid HPACK fields, but deliberately leave
+                // END_HEADERS clear.
                 send_headers(&mut writer, (index as u32 * 2) + 1, false, HEALTH_HEADERS).await;
                 clients.push(HeldClient::Http2 {
                     _reader: reader,
@@ -700,7 +701,8 @@ async fn test_investigates_incomplete_h2_headers_with_active_sse() {
     let (address, shutdown, serving) = start_server().await;
     let (mut reader, mut writer) = begin_h2(address).await;
 
-    // Baseline: complete SSE request headers, then confirm its response advances.
+    // Baseline: complete SSE request headers, then confirm its response
+    // advances.
     send_headers(&mut writer, 1, true, EVENTS_HEADERS).await;
     assert!(
         read_until_stream_data(&mut reader, 1).await,
@@ -834,8 +836,8 @@ async fn test_incomplete_h2_header_block_on_idle_connection_waits_for_continuati
         }
     }
 
-    // With the connection otherwise idle, an incomplete stream produces no response
-    // frame.
+    // With the connection otherwise idle, an incomplete stream produces no
+    // response frame.
     send_headers(&mut writer, 3, false, b"\x82").await;
     let idle_observation = time::timeout(Duration::from_millis(300), read_frame(&mut reader)).await;
     assert!(

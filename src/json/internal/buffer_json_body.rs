@@ -55,7 +55,6 @@ pub(in crate::json) async fn buffer_json_body(body: Body, maximum: usize) -> Res
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::collections::VecDeque;
     use std::io;
     use std::pin::Pin;
@@ -67,6 +66,7 @@ mod tests {
     use axum::body::Bytes;
     use axum::http::HeaderMap;
     use hyper::body::Body as HttpBody;
+    use qubit_atomic::Atomic;
 
     use super::buffer_json_body;
 

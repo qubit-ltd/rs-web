@@ -10,7 +10,6 @@
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -20,6 +19,7 @@ use axum::http::header::ORIGIN;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use futures_util::StreamExt;
+use qubit_atomic::Atomic;
 use tokio::select;
 use tokio::spawn;
 use tokio::sync::Semaphore;

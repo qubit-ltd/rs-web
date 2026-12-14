@@ -7,7 +7,6 @@
 // =============================================================================
 #![cfg(feature = "tls")]
 
-use qubit_atomic::Atomic;
 #[cfg(all(feature = "tls", feature = "ws"))]
 use std::future::pending;
 use std::io::BufRead;
@@ -43,6 +42,7 @@ use axum::http::HeaderMap;
 #[cfg(feature = "ws")]
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 #[cfg(feature = "ws")]
 use qubit_web::ServerContext;
 use qubit_web::ServerOptions;

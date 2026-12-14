@@ -11,7 +11,6 @@
 //! transport polling. Run with `cargo test --locked --test
 //! transport_backpressure_tests -- --ignored --nocapture`.
 
-use qubit_atomic::Atomic;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -25,6 +24,7 @@ use axum::response::sse::Sse;
 use axum::routing::get;
 use futures_util::stream;
 use hyper::body::Bytes;
+use qubit_atomic::Atomic;
 use qubit_web::HttpLimits;
 use qubit_web::RequestLimitLayer;
 use qubit_web::ServerOptions;

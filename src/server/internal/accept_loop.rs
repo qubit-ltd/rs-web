@@ -137,7 +137,6 @@ mod tests {
     use std::time::Duration;
 
     use qubit_atomic::Atomic;
-
     use tokio::sync::Semaphore;
     use tokio::sync::mpsc;
     use tokio::sync::oneshot;

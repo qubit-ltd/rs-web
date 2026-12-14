@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::task::Context;
@@ -26,6 +25,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::rt::TokioIo;
+use qubit_atomic::Atomic;
 use qubit_web::ServerOptions;
 use qubit_web::SseConnectionPolicy;
 use qubit_web::WebServer;
@@ -449,7 +449,9 @@ async fn test_http2_settings_advertise_configured_stream_limit() {
         .expect("SETTINGS payload should arrive")
         .expect("read server SETTINGS payload");
     let max_streams = payload
-        .chunks_exact(6)
+        .as_chunks::<6>()
+        .0
+        .iter()
         .find(|entry| u16::from_be_bytes([entry[0], entry[1]]) == 0x03)
         .map(|entry| u32::from_be_bytes([entry[2], entry[3], entry[4], entry[5]]));
     assert_eq!(max_streams, Some(1));
