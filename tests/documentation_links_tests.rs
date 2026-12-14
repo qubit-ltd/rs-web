@@ -5,6 +5,7 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
@@ -396,8 +397,8 @@ struct LinkFixture {
 
 impl LinkFixture {
     fn new() -> Self {
-        static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static NEXT_ID: Atomic<usize> = Atomic::<usize>::const_new(0);
+        let id = NEXT_ID.relaxed().fetch_inc();
         let root = std::env::temp_dir().join(format!("qubit-web-link-test-{}-{id}", std::process::id()));
         fs::create_dir_all(&root).expect("create Markdown link fixture directory");
         Self { root }

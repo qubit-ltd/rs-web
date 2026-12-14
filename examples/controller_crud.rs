@@ -12,8 +12,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use axum::Router;
 use axum::extract::Path;
@@ -24,6 +22,7 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
+use qubit_atomic::Atomic;
 use qubit_web::BoundedJson;
 use qubit_web::ControllerRoutes;
 use qubit_web::HttpLimits;
@@ -49,7 +48,7 @@ struct NewUser {
 #[derive(Default)]
 struct Users {
     rows: Mutex<HashMap<u64, User>>,
-    next_id: AtomicU64,
+    next_id: Atomic<u64>,
 }
 
 #[rest_controller("/users")]
@@ -74,7 +73,7 @@ impl Users {
 
     #[post_mapping("")]
     async fn create(&self, BoundedJson(input): BoundedJson<NewUser>) -> Result<Response, StatusCode> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.next_id.relaxed().fetch_inc() + 1;
         let user = User { id, name: input.name };
         self.rows
             .lock()
