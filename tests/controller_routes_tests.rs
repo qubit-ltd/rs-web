@@ -8,8 +8,6 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -24,6 +22,7 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
+use qubit_atomic::Atomic;
 use qubit_web::HttpLimits;
 use qubit_web::StreamAdmissionLimits;
 use qubit_web::mvc::ControllerRouteError;
@@ -301,7 +300,7 @@ fn test_head_contract_duplicate_head_across_controllers_is_reported() {
     ));
 }
 
-static INVALID_PATH_REGISTER_CALLED: AtomicBool = AtomicBool::new(false);
+static INVALID_PATH_REGISTER_CALLED: Atomic<bool> = Atomic::<bool>::const_new(false);
 
 #[test]
 fn test_controller_route_errors_have_readable_messages() {
@@ -738,11 +737,8 @@ async fn test_controller_admission_deadline_covers_headers_but_not_stream_respon
 
 #[tokio::test]
 async fn test_controller_stream_admission_rejects_before_handler_and_ws_get_route_remains_available() {
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
-
     struct AdmissionController {
-        calls: Arc<AtomicUsize>,
+        calls: Arc<Atomic<usize>>,
         started: Arc<Semaphore>,
         release: Arc<Semaphore>,
     }
@@ -750,13 +746,13 @@ async fn test_controller_stream_admission_rejects_before_handler_and_ws_get_rout
     impl AdmissionController {
         #[route("/sse", method = "POST", kind = "sse")]
         async fn sse(&self, body: Bytes) -> String {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.seq_cst().fetch_inc();
             String::from_utf8_lossy(&body).into_owned()
         }
 
         #[route("/slow-sse", method = "POST", kind = "sse")]
         async fn slow_sse(&self) -> &'static str {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.seq_cst().fetch_inc();
             self.started.add_permits(1);
             self.release.acquire().await.unwrap().forget();
             "accepted"
@@ -768,7 +764,7 @@ async fn test_controller_stream_admission_rejects_before_handler_and_ws_get_rout
         }
     }
 
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let started = Arc::new(Semaphore::new(0));
     let release = Arc::new(Semaphore::new(0));
     let routes = ControllerRoutes::new()
@@ -793,7 +789,7 @@ async fn test_controller_stream_admission_rejects_before_handler_and_ws_get_rout
         .await
         .unwrap();
     assert_eq!(rejected.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load_seq_cst(), 0);
 
     let first_app = app.clone();
     let first = tokio::spawn(async move {
@@ -809,7 +805,7 @@ async fn test_controller_stream_admission_rejects_before_handler_and_ws_get_rout
         .await
         .unwrap();
     assert_eq!(exhausted.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     release.add_permits(1);
     assert_eq!(first.await.unwrap().status(), StatusCode::OK);
 
@@ -1095,26 +1091,26 @@ fn test_manually_declared_invalid_path_returns_invalid_path_error() {
             _: qubit_web::limit::LimitState,
             _: qubit_web::limit::StreamAdmissionState,
         ) -> Router<()> {
-            INVALID_PATH_REGISTER_CALLED.store(true, Ordering::Relaxed);
+            INVALID_PATH_REGISTER_CALLED.store_relaxed(true);
             router
         }
     }
 
-    INVALID_PATH_REGISTER_CALLED.store(false, Ordering::Relaxed);
+    INVALID_PATH_REGISTER_CALLED.store_relaxed(false);
     let result = ControllerRoutes::new().add(Arc::new(InvalidPath));
     let Err(ControllerRouteError::InvalidPath { path, reason }) = result else {
         panic!("invalid route metadata should be rejected");
     };
     assert_eq!(path, "/users/{id");
     assert!(!reason.is_empty());
-    assert!(!INVALID_PATH_REGISTER_CALLED.load(Ordering::Relaxed));
+    assert!(!INVALID_PATH_REGISTER_CALLED.load_relaxed());
 }
 
 #[test]
 fn test_manually_declared_legacy_and_nonabsolute_paths_are_rejected_before_register() {
     macro_rules! invalid_controller {
         ($name:ident, $route_path:literal) => {
-            struct $name(Arc<AtomicBool>);
+            struct $name(Arc<Atomic<bool>>);
 
             impl qubit_web::mvc::ControllerDefinition<()> for $name {
                 fn route_metadata() -> &'static [qubit_web::mvc::RouteMetadata] {
@@ -1131,7 +1127,7 @@ fn test_manually_declared_legacy_and_nonabsolute_paths_are_rejected_before_regis
                     _: qubit_web::limit::LimitState,
                     _: qubit_web::limit::StreamAdmissionState,
                 ) -> Router<()> {
-                    self.0.store(true, Ordering::Relaxed);
+                    self.0.store_relaxed(true);
                     router
                 }
             }
@@ -1145,14 +1141,14 @@ fn test_manually_declared_legacy_and_nonabsolute_paths_are_rejected_before_regis
 
     macro_rules! assert_rejected {
         ($name:ident, $path:literal) => {{
-            let registered = Arc::new(AtomicBool::new(false));
+            let registered = Arc::new(Atomic::<bool>::new(false));
             let result = ControllerRoutes::new().add(Arc::new($name(registered.clone())));
             let Err(ControllerRouteError::InvalidPath { path, reason }) = result else {
                 panic!("expected InvalidPath for {}", $path);
             };
             assert_eq!(path, $path);
             assert!(!reason.is_empty());
-            assert!(!registered.load(Ordering::Relaxed));
+            assert!(!registered.load_relaxed());
         }};
     }
 
