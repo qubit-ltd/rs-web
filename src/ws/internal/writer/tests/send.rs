@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::time::Duration;
 
 use axum::Router;
@@ -45,8 +45,8 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
         WsUpgradePolicy,
         crate::server::ServerContext,
         Arc<Notify>,
-        Arc<std::sync::atomic::AtomicUsize>,
-        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<Atomic<usize>>,
+        Arc<Atomic<usize>>,
         Arc<Mutex<Option<oneshot::Sender<Option<WsTermination>>>>>,
     );
 
@@ -56,7 +56,7 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
         ws: WebSocketUpgrade,
     ) -> Response {
         policy.on_upgrade(ws, &headers, context, move |mut session| async move {
-            if connection_count.fetch_add(1, Ordering::SeqCst) == 0 {
+            if connection_count.seq_cst().fetch_inc() == 0 {
                 let mut payload = vec![0x5a; MESSAGE_BYTES];
                 payload[..STALL_MARKER.len()].copy_from_slice(STALL_MARKER);
                 session
@@ -70,7 +70,7 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
             }
             while let Some(Ok(message)) = session.recv().await {
                 if matches!(message, Message::Text(_)) {
-                    inbound.fetch_add(1, Ordering::SeqCst);
+                    inbound.seq_cst().fetch_inc();
                 }
             }
             let _ = termination_tx
@@ -107,8 +107,8 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
     let context = server.context();
     let shutdown = CancellationToken::new();
     let admitted = Arc::new(Notify::new());
-    let inbound = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let connection_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let inbound = Arc::new(Atomic::<usize>::new(0));
+    let connection_count = Arc::new(Atomic::<usize>::new(0));
     let (termination_tx, termination_rx) = oneshot::channel();
     let app = Router::new().route(
         "/ws",
@@ -166,7 +166,7 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
     assert!(first_pending >= started);
 
     let mut inbound_timeline = Vec::new();
-    let previous_inbound = inbound.load(Ordering::SeqCst);
+    let previous_inbound = inbound.load_seq_cst();
     tokio::time::timeout(Duration::from_secs(15), async {
             let deadline = started + IDLE_TIMEOUT;
             let midpoint = first_pending + (deadline - first_pending) / 2;
@@ -175,7 +175,7 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
                 tokio::select! {
                     _ = tokio::time::sleep_until(deadline) => break,
                     _ = tokio::time::sleep_until(midpoint), if !sampled_midpoint => {
-                        let count = inbound.load(Ordering::SeqCst);
+                        let count = inbound.load_seq_cst();
                         assert!(count > previous_inbound, "application inbound count must advance while the write is pending");
                         assert_eq!(policy.active_connections(), 1, "pending writer retains its policy permit before timeout");
                         assert_eq!(context.active_sessions(), 1, "session remains registered before timeout");
@@ -191,7 +191,7 @@ async fn test_real_network_write_stall_times_out_and_releases_capacity() {
                     }
                 }
             }
-            let count = inbound.load(Ordering::SeqCst);
+            let count = inbound.load_seq_cst();
             assert!(count > previous_inbound, "application inbound count must advance during the write deadline");
             inbound_timeline.push((1, tokio::time::Instant::now(), count));
             assert!(
