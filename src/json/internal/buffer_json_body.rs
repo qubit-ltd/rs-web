@@ -55,12 +55,11 @@ pub(in crate::json) async fn buffer_json_body(body: Body, maximum: usize) -> Res
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::collections::VecDeque;
     use std::io;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
 
@@ -100,12 +99,12 @@ mod tests {
 
     struct TrackedOwner {
         data: Vec<u8>,
-        dropped: Arc<AtomicBool>,
+        dropped: Arc<Atomic<bool>>,
     }
 
     struct DropBeforeNextPollBody {
         state: u8,
-        dropped: Arc<AtomicBool>,
+        dropped: Arc<Atomic<bool>>,
     }
 
     impl HttpBody for DropBeforeNextPollBody {
@@ -125,7 +124,7 @@ mod tests {
                 return Poll::Ready(Some(Ok(hyper::body::Frame::data(Bytes::from_owner(owner)))));
             }
 
-            assert!(self.dropped.load(Ordering::SeqCst));
+            assert!(self.dropped.load_seq_cst());
             self.state = 2;
             Poll::Ready(None)
         }
@@ -143,7 +142,7 @@ mod tests {
 
     impl Drop for TrackedOwner {
         fn drop(&mut self) {
-            self.dropped.store(true, Ordering::SeqCst);
+            self.dropped.store_seq_cst(true);
         }
     }
 
@@ -222,7 +221,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_prior_frame_owner_is_dropped_before_next_poll() {
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::new(false));
         let body = Body::new(DropBeforeNextPollBody {
             state: 0,
             dropped: dropped.clone(),
@@ -231,12 +230,12 @@ mod tests {
         let output = buffer_json_body(body, 1).await.unwrap();
 
         assert_eq!(&output[..], b"4");
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 
     #[tokio::test]
     async fn test_single_frame_keeps_large_backing_allocation_until_drop() {
-        let dropped = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(Atomic::new(false));
         let backing = Bytes::from_owner(TrackedOwner {
             data: vec![b'x'; 1024 * 1024],
             dropped: dropped.clone(),
@@ -244,14 +243,14 @@ mod tests {
         let input = backing.slice(0..8);
         let input_ptr = input.as_ptr();
         drop(backing);
-        assert!(!dropped.load(Ordering::SeqCst));
+        assert!(!dropped.load_seq_cst());
 
         let output = buffer_json_body(Body::from(input), 8).await.unwrap();
 
         assert_eq!(output.as_ptr(), input_ptr);
         assert_eq!(output.len(), 8);
-        assert!(!dropped.load(Ordering::SeqCst));
+        assert!(!dropped.load_seq_cst());
         drop(output);
-        assert!(dropped.load(Ordering::SeqCst));
+        assert!(dropped.load_seq_cst());
     }
 }
