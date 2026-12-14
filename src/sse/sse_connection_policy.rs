@@ -7,9 +7,9 @@
 // =============================================================================
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use super::SseAdmissionError;
 use super::SseConnection;
@@ -54,7 +54,7 @@ pub struct SseConnectionPolicy {
     /// Delay between comment frames used to keep an idle connection open.
     keep_alive_interval: Duration,
     /// Shared count of active connections reserved through this policy.
-    active_connections: Arc<AtomicUsize>,
+    active_connections: Arc<Atomic<usize>>,
 }
 
 impl Default for SseConnectionPolicy {
@@ -64,7 +64,7 @@ impl Default for SseConnectionPolicy {
             max_connections: NonZeroUsize::new(DEFAULT_MAX_CONNECTIONS)
                 .expect("default SSE connection count is non-zero"),
             keep_alive_interval: DEFAULT_KEEP_ALIVE_INTERVAL,
-            active_connections: Arc::new(AtomicUsize::new(0)),
+            active_connections: Arc::new(Atomic::<usize>::new(0)),
         }
     }
 }
@@ -102,7 +102,7 @@ impl SseConnectionPolicy {
     #[must_use]
     #[inline]
     pub fn active_connections(&self) -> usize {
-        self.active_connections.load(Ordering::Acquire)
+        self.active_connections.load()
     }
 
     /// Sets the interval between SSE keep-alive comment frames.
@@ -152,24 +152,14 @@ impl SseConnectionPolicy {
     /// Returns [`SseAdmissionError`] when capacity is full or shutdown has
     /// begun.
     pub fn begin(&self, context: &ServerContext) -> Result<SseConnection, SseAdmissionError> {
-        let mut active = self.active_connections.load(Ordering::Acquire);
-        loop {
-            if active >= self.max_connections.get() {
-                return Err(SseAdmissionError::CapacityExceeded);
-            }
-            match self
-                .active_connections
-                .compare_exchange_weak(active, active + 1, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => break,
-                Err(current) => active = current,
-            }
-        }
+        self.active_connections
+            .try_fetch_inc_up_to(self.max_connections.get())
+            .map_err(|_| SseAdmissionError::CapacityExceeded)?;
 
         let session = match context.try_register_session() {
             Ok(session) => session,
             Err(SessionRegistrationError::ShuttingDown) => {
-                self.active_connections.fetch_sub(1, Ordering::AcqRel);
+                self.active_connections.fetch_dec();
                 return Err(SseAdmissionError::ShuttingDown);
             }
         };
