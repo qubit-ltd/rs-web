@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@d0e5669fc6608c5daa159b1ca3d62f1f4e5f9566
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
     with:
       verify-extra-script: |
         {
