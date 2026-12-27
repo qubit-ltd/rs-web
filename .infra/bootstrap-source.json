@@ -3,7 +3,7 @@
     "rs-infra-ci": "sha256:2cc68b5ab050769382d7e9af468cb60b2261fb8e387d0ced9974c8d068964271",
     "rs-infra-dependency": "sha256:f3fb18133b20e07de228b7921592bf87e4164313a43aaea118df435d43b94149",
     "rs-infra-style": "sha256:f5ebba934dfcd04bb4b7a3847f27b8a73dcab28afbfe7cb2a9c2e884ebc4564c",
-    "rs-infra-tools": "sha256:b52fdcc1a8382533f3f5f56d0f458fca1e30baa853f6acb394d913ec32972166"
+    "rs-infra-tools": "sha256:c7736a1d4632f68ff19aff4a743a370cc498f31573139a70eaeb25ada234bb77"
   },
   "files": {
     ".infra/bin/align-ci.sh": {
@@ -16,11 +16,11 @@
     },
     ".infra/bin/cargo-update.sh": {
       "executable": true,
-      "sha256": "682dd22fa657e0e4a7bfdc573c7d12ea6dff09a5ccb77fa6aa6b43771259df9b"
+      "sha256": "bf6764a2494c9f5d6cb0b99606db56f2fb81030ebd775bf19080466b54b6fd81"
     },
     ".infra/bin/ci-check.sh": {
       "executable": true,
-      "sha256": "eaae01d91210ef0a66f64c708ca3e2f40e7168b90794ed64250803a21afc6164"
+      "sha256": "03ae00e7f6a056d43c99e8724d128cc44040cddb8f0a2ab9aa9de643a531783a"
     },
     ".infra/bin/coverage.sh": {
       "executable": true,
@@ -42,6 +42,10 @@
       "executable": true,
       "sha256": "2c1edb2b164286560e5cc6bc67ebffab94d8baba6f26ff99bfcac1f044e0b8a4"
     },
+    ".infra/bin/rust-toolchain.sh": {
+      "executable": true,
+      "sha256": "35437bbbea2b315865b7dcf7b43dd11ccf59c50d5090164dd07a468f50a117fb"
+    },
     ".infra/bin/style-analyze.sh": {
       "executable": true,
       "sha256": "4513262dde94ebae330cf2537047918fb82ffd0ca601da330aae830f484529c6"
@@ -56,11 +60,11 @@
     },
     ".infra/bootstrap-check.py": {
       "executable": true,
-      "sha256": "b36f0e6731ac15ad6fa25f6cc8141f7e5fbd90254cba304339859ba4155bbaa9"
+      "sha256": "328e31fbea07cae870d5fcbdd940ff7a19c7aa7a9d2af5f339cd13ec6d79b044"
     },
     ".infra/bootstrap.sh": {
       "executable": true,
-      "sha256": "5d877a00aac5ea63a2ef24b5efacd407da47cc542ea8cfb1be11fd9109568c06"
+      "sha256": "af1352d1c669181c90ae6ba7b385f098359971d0ec97908cf744de89817962eb"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,
@@ -122,6 +126,14 @@
       "executable": false,
       "sha256": "0464afed8ddf2e1634e08fa67415ae75b449e5c7befb0f09f4a037800bae05d3"
     },
+    ".infra/project_toolchain.py": {
+      "executable": false,
+      "sha256": "17c52a695580398c625c2a28b4046c554fb7b82513f63d8fabd53080cfd06e72"
+    },
+    ".infra/project_workflows.py": {
+      "executable": false,
+      "sha256": "ff09d0f609e884e494979a2ebd6973a294186447565c00b61e3a088343e8f4b9"
+    },
     ".infra/style/.gitignore": {
       "executable": false,
       "sha256": "7c86a231bb68d71b6f343929e1a7dbdc492713b07b23e4bc3affe11af4abd71b"
@@ -132,15 +144,19 @@
     },
     ".infra/tools/defaults.toml": {
       "executable": false,
-      "sha256": "ebf1a95d0a5ed70071987dbaa2413d1f2402f274e0d586a3924d8adbe9f1fb90"
+      "sha256": "4efbcac8b742e2023f5209b2eaa1af6e72f764632379a87708bcc3ac164e4d73"
+    },
+    ".infra/vendor/tomlkit-0.13.3-py3-none-any.whl": {
+      "executable": false,
+      "sha256": "c89c649d79ee40629a9fda55f8ace8c6a1b42deb912b2a8fd8d942ddadb606b0"
     },
     "update-infra.sh": {
       "executable": true,
-      "sha256": "a7160a147ff272b32b7c80dc2d613783ec1b18cb78f0c81406212ff9d993f2c6"
+      "sha256": "1a91a61d35bbb64bb940a72c32a2139835430a8432de0b623f5ccf1ebe08f30f"
     }
   },
-  "package_sha256": "2d541144be0d94e8c19d12c9e9a565b31f384122db87baa9e979f329dbe67db1",
+  "package_sha256": "32fc9d75b066187929fce4bb66bdea58b0656ec37d79d38b2329671d77a1e578",
   "schema": 1,
   "source_repository": "https://github.com/qubit-ltd/rs-infra-tools.git",
-  "source_revision": "cdc279822c3c6fee3bedaf406dda4f380863d528"
+  "source_revision": "a630c377df8aa99584d7586a8c54762874df34f5"
 }

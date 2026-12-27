@@ -51,7 +51,7 @@ while IFS= read -r -d '' manifest; do
         continue
     fi
     echo "Updating Cargo dependencies in $crate_dir"
-    if output=$(CARGO_TERM_COLOR=never cargo update --manifest-path "$manifest" 2>&1); then
+    if output=$(cd "$crate_dir" && CARGO_TERM_COLOR=never cargo update --manifest-path "$manifest" 2>&1); then
         printf '%s\n' "$output"
     else
         status=$?
