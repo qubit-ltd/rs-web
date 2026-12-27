@@ -93,7 +93,11 @@ async fn test_connect_info_https_matches_tcp_peer() {
             .ok_or("fixture has no certificate")??;
         let mut roots = rustls::RootCertStore::empty();
         roots.add(certificate)?;
-        let config = rustls::ClientConfig::builder()
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("AWS-LC should support rustls safe default protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
         let name = rustls::pki_types::ServerName::try_from("localhost")?.to_owned();
@@ -149,9 +153,12 @@ async fn tls_snapshot_configs() -> Result<(axum_server::tls_rustls::RustlsConfig
         .expect("fixture should contain a certificate")?;
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate)?;
-    let mut client = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut client =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("AWS-LC should support rustls safe default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     client.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     client.resumption = rustls::client::Resumption::disabled();
     Ok((external, Arc::new(client)))
@@ -296,9 +303,12 @@ async fn rotation_test_configs() -> Result<(axum_server::tls_rustls::RustlsConfi
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate_der(fixture("https-h2-cert.pem")))?;
     roots.add(certificate_der(fixture("rotation-b-cert.pem")))?;
-    let mut client = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut client =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("AWS-LC should support rustls safe default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     client.resumption = rustls::client::Resumption::disabled();
     Ok((config, Arc::new(client)))
 }
@@ -594,9 +604,12 @@ async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
         .unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate).unwrap();
-    let tls_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let tls_config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("AWS-LC should support rustls safe default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(tls_config));
 
     async fn exchange(connector: &TlsConnector, address: SocketAddr, request: Vec<u8>) -> Vec<u8> {

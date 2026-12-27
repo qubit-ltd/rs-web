@@ -80,9 +80,12 @@ async fn connect_h2(address: SocketAddr) -> (Client, ClientDriver) {
         .add(certificate)
         .expect("add the fixture certificate as the test root");
 
-    let mut client_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut client_config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("AWS-LC should support rustls safe default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     client_config.alpn_protocols = vec![b"h2".to_vec()];
     let connector = TlsConnector::from(Arc::new(client_config));
     let server_name = ServerName::try_from("localhost")
