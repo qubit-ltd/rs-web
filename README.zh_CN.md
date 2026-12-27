@@ -16,7 +16,7 @@
 ```toml
 [dependencies]
 axum = "0.8"
-qubit-web = "0.3"
+qubit-web = "0.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 ```
 
