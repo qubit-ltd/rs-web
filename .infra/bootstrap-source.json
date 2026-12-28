@@ -64,7 +64,7 @@
     },
     ".infra/bootstrap.sh": {
       "executable": true,
-      "sha256": "af1352d1c669181c90ae6ba7b385f098359971d0ec97908cf744de89817962eb"
+      "sha256": "0b689663f6118f74b95abe10412ff849b6903a2c05dd89a2be54887237ff8642"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,
@@ -128,7 +128,7 @@
     },
     ".infra/project_toolchain.py": {
       "executable": false,
-      "sha256": "17c52a695580398c625c2a28b4046c554fb7b82513f63d8fabd53080cfd06e72"
+      "sha256": "69d6a2d2a34f716aa89d5a931c19ab9845b476fe56973769325fa2a12ce486aa"
     },
     ".infra/project_workflows.py": {
       "executable": false,
@@ -152,11 +152,11 @@
     },
     "update-infra.sh": {
       "executable": true,
-      "sha256": "1a91a61d35bbb64bb940a72c32a2139835430a8432de0b623f5ccf1ebe08f30f"
+      "sha256": "4cc79f801502316ae706420c3e97283df6de8d5ad104455d9ae150593bafce24"
     }
   },
-  "package_sha256": "32fc9d75b066187929fce4bb66bdea58b0656ec37d79d38b2329671d77a1e578",
+  "package_sha256": "759f8448f33c519f625f9fa6a2811226f578b04de97177b55c97bad7757c3063",
   "schema": 1,
   "source_repository": "https://github.com/qubit-ltd/rs-infra-tools.git",
-  "source_revision": "a630c377df8aa99584d7586a8c54762874df34f5"
+  "source_revision": "b9ed1cc796a6e55fe162740a7f569cee092a3a0c"
 }

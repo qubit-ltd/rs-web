@@ -109,3 +109,6 @@ external/
 /public/
 /pages-artifact.tar.gz
 __pycache__/
+
+# Temporary coverage report backups
+/.coverage-run.*/
