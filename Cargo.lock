@@ -237,7 +237,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -294,7 +294,7 @@ checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -628,9 +628,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.112"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
@@ -657,6 +657,15 @@ dependencies = [
 
 [[package]]
 name = "qubit-budget"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "219068feb6a5d20d85a3d286d98b2b65ef9eb2cc892e105fbf3ae53b126a1861"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "qubit-budget"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7efa8e41a87d66d7f107ab2f1b3447e9143dd6ae71766a3d6f5d2e379b1b9cae"
@@ -670,11 +679,11 @@ version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b40cf0c9760e1062e85c3a1d039a2a16bd342164279fb581ba4989c304842537"
 dependencies = [
- "qubit-budget",
- "qubit-datatype",
- "qubit-json",
- "qubit-redact",
- "qubit-utils",
+ "qubit-budget 0.11.0",
+ "qubit-datatype 0.17.0",
+ "qubit-json 0.14.0",
+ "qubit-redact 0.12.2",
+ "qubit-utils 0.4.0",
  "qubit-value",
  "serde",
  "serde_json",
@@ -684,15 +693,35 @@ dependencies = [
 
 [[package]]
 name = "qubit-datatype"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5660ee0c71b842bb53de1d32ab640051b4c53451e58e5b9b1d8d11c75887dcfd"
+dependencies = [
+ "qubit-budget 0.10.6",
+ "qubit-json 0.13.3",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "qubit-datatype"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b9b350171bc3a898b3326d77e84784f72f3449102976cf95f8fc846031f2860"
 dependencies = [
- "qubit-budget",
- "qubit-json",
+ "qubit-budget 0.11.0",
  "serde",
- "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "qubit-io"
+version = "0.19.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b301636f05e9c30020615cbe0a5fb7491bafdf347f51212e069a7765c7ed1c62"
+dependencies = [
+ "qubit-utils 0.3.6",
 ]
 
 [[package]]
@@ -701,7 +730,21 @@ version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "795645bd84464d4b7d1743429b18dac6a233c83e638dca080fa6df7c1dfcd735"
 dependencies = [
- "qubit-utils",
+ "qubit-utils 0.4.0",
+]
+
+[[package]]
+name = "qubit-json"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "813c905f763a1186059216d760086595e8e15ac1dabcbd549ab9b904a04c0232"
+dependencies = [
+ "qubit-budget 0.10.6",
+ "qubit-io 0.19.8",
+ "serde",
+ "serde_json",
+ "stacker",
+ "thiserror",
 ]
 
 [[package]]
@@ -710,12 +753,24 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "90971f7f70f6a2eb4288067dc1acbbc72d7081360f07c3cfe99db85c687d6124"
 dependencies = [
- "qubit-budget",
- "qubit-io",
+ "qubit-budget 0.11.0",
+ "qubit-io 0.21.0",
  "serde",
  "serde_json",
  "stacker",
  "thiserror",
+]
+
+[[package]]
+name = "qubit-redact"
+version = "0.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee3f546a5a6957a1b729c89148eb1927550691b8843685db6e906f97012fca53"
+dependencies = [
+ "qubit-budget 0.10.6",
+ "qubit-json 0.13.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -725,11 +780,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e752fdbe59fc53015a03a132de51002ee6981ac52cda10f1a08ea9213642743"
 dependencies = [
  "qubit-atomic",
- "qubit-budget",
- "qubit-json",
- "serde",
- "serde_json",
+ "qubit-budget 0.11.0",
 ]
+
+[[package]]
+name = "qubit-utils"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d283413cb30f5ed919c9a4afbafadb6b82d35e419993b2a1f9167b9b9939c97a"
 
 [[package]]
 name = "qubit-utils"
@@ -739,14 +797,14 @@ checksum = "724c1ec67e0d4dd487bf5bcd9691bfbbfaedbe94f63fb0a64bb28e46aa87f584"
 
 [[package]]
 name = "qubit-value"
-version = "0.14.2"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a3c25f945e0b73c137495e3ad9ea48ed5d726992bef6f6ebe3d9d55557ff57"
+checksum = "05cfeb9bb3aa9f6ab0491df39d275421949b1fdcdb46a9ab0f46afc51853fb4f"
 dependencies = [
- "qubit-budget",
- "qubit-datatype",
- "qubit-json",
- "qubit-redact",
+ "qubit-budget 0.10.6",
+ "qubit-datatype 0.16.2",
+ "qubit-json 0.13.3",
+ "qubit-redact 0.11.2",
  "serde",
  "serde_json",
  "stacker",
@@ -766,9 +824,9 @@ dependencies = [
  "hyper-util",
  "matchit",
  "qubit-atomic",
- "qubit-budget",
+ "qubit-budget 0.11.0",
  "qubit-config",
- "qubit-json",
+ "qubit-json 0.14.0",
  "qubit-web-macros",
  "serde",
  "tokio",
@@ -788,7 +846,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -929,7 +987,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1067,9 +1125,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.11"
+version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a94fe7f87ab77057b1672484e386eb8645b0b9b59db4ee8caca9ee41997aef2"
+checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1099,22 +1157,23 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -1128,9 +1187,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -1150,7 +1209,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1287,7 +1346,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.11",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -1421,7 +1480,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
