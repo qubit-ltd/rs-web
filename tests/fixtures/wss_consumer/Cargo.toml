@@ -6,7 +6,7 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-qubit-atomic = "^0.19.2"
+qubit-atomic = "^0.19"
 qubit-web = { default-features = false, features = ["ws", "tls"] , version = "^0.4", path = "../../../" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 futures-util = { version = "0.3", features = ["sink"] }

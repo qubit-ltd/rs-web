@@ -666,9 +666,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-config"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b40cf0c9760e1062e85c3a1d039a2a16bd342164279fb581ba4989c304842537"
+version = "0.17.0"
 dependencies = [
  "qubit-budget",
  "qubit-datatype",
@@ -739,9 +737,9 @@ checksum = "724c1ec67e0d4dd487bf5bcd9691bfbbfaedbe94f63fb0a64bb28e46aa87f584"
 
 [[package]]
 name = "qubit-value"
-version = "0.14.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a3c25f945e0b73c137495e3ad9ea48ed5d726992bef6f6ebe3d9d55557ff57"
+checksum = "8604ec23d1f21fc548f134bba5135da0d198ce228e771202f49faefe8ae6f644"
 dependencies = [
  "qubit-budget",
  "qubit-datatype",
@@ -769,6 +767,7 @@ dependencies = [
  "qubit-budget",
  "qubit-config",
  "qubit-json",
+ "qubit-value",
  "qubit-web-macros",
  "serde",
  "tokio",
