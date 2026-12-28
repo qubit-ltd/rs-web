@@ -22,8 +22,7 @@ jobs:
     with:
       verify-extra-script: |
         {
-          printf '### T0 dependency and compiler evidence\n\n'
-          printf 'rs-atomic: `%s`\n' "$(git -C ../rs-atomic rev-parse HEAD)"
-          printf 'rs-config: `%s`\n\n' "$(git -C ../rs-config rev-parse HEAD)"
+          printf '### Dependency and compiler evidence\n\n'
+          cargo tree --locked --all-features --prefix none | awk '/^qubit-/ { sub(/ \(\*\)$/, ""); if (!seen[$0]++) print }'
           rustc -vV
         } >> "$GITHUB_STEP_SUMMARY"
