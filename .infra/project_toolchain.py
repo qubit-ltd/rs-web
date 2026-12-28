@@ -29,17 +29,41 @@ def parse_toml(data: bytes, target: str, vendor: Path):
         raise ValueError(f"cannot parse {target}: {error}") from error
 
 
+def has_parent_workspace(root: Path, vendor: Path) -> bool:
+    # The Git boundary may be a directory or a gitfile (worktrees and submodules).
+    if (root / ".git").exists():
+        return False
+    parents = []
+    for parent in root.parents:
+        parents.append(parent)
+        if (parent / ".git").exists():
+            break
+    else:
+        return False
+    for parent in parents:
+        manifest = parent / "Cargo.toml"
+        if manifest.is_file() and "workspace" in parse_toml(manifest.read_bytes(), str(manifest), vendor):
+            return True
+    return False
+
+
 def project_version_updates(
     root: Path, defaults: bytes, read: Callable[[str], bytes | None], vendor: Path,
 ) -> dict[str, bytes]:
     channel = parse_toml(defaults, DEFAULTS, vendor).get("build_toolchain")
     if not isinstance(channel, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", channel):
         raise ValueError(f"{DEFAULTS}: build_toolchain must be a full stable Rust version")
-    target, data = toolchain_update(channel, read, vendor)
-    updates = {} if data is None else {target: data}
     cargo = read("Cargo.toml")
-    if cargo is not None:
-        doc = parse_toml(cargo, "Cargo.toml", vendor)
+    doc = parse_toml(cargo, "Cargo.toml", vendor) if cargo is not None else None
+    updates = {}
+    if doc is None or "workspace" in doc or not has_parent_workspace(root, vendor):
+        target, data = toolchain_update(channel, read, vendor)
+        if data is not None:
+            updates[target] = data
+    else:
+        # The workspace owns version files for nested crates, including excluded packages.
+        doc = None
+    if doc is not None:
         package = doc.get("package")
         workspace = doc.get("workspace")
         workspace_package = workspace.get("package") if isinstance(workspace, Mapping) else None
