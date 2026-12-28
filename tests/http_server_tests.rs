@@ -46,6 +46,7 @@ async fn peer_address(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> String {
 
 #[tokio_test]
 async fn test_http1_buffer_budget_rejects_large_field_and_recovers() {
+    const BUFFER_BYTES: usize = 8192;
     let handled = Arc::new(Atomic::<usize>::new(0));
     let route_count = Arc::clone(&handled);
     let app = Router::new().route(
@@ -59,7 +60,7 @@ async fn test_http1_buffer_budget_rejects_large_field_and_recovers() {
         }),
     );
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
-        .with_http1_max_buffer_bytes(8192)
+        .with_http1_max_buffer_bytes(BUFFER_BYTES)
         .unwrap();
     let server = WebServer::bind_http(options).await.unwrap();
     let address = server.local_addr();
@@ -92,12 +93,14 @@ async fn test_http1_buffer_budget_rejects_large_field_and_recovers() {
     .await;
     assert!(String::from_utf8_lossy(&small).starts_with("HTTP/1.1 200"));
     let mut large = b"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Large: ".to_vec();
-    large.extend(std::iter::repeat_n(b'a', 16 * 1024));
-    large.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+    // Leave the header unfinished at the parser limit so the peer reads every
+    // sent byte.
+    large.resize(BUFFER_BYTES, b'a');
     let rejected = exchange(address, large).await;
     assert!(
-        !rejected.is_empty(),
-        "Hyper should close or respond when the parser buffer is exceeded"
+        rejected.starts_with(b"HTTP/1.1 431 "),
+        "expected an HTTP 431 response, got {:?}",
+        String::from_utf8_lossy(&rejected)
     );
     let recovered = exchange(
         address,

@@ -7,6 +7,8 @@
 // =============================================================================
 #![cfg(feature = "config")]
 
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::Body;
 use axum::body::Bytes;
@@ -17,6 +19,11 @@ use qubit_config::Config;
 use qubit_web::ConfiguredWeb;
 use qubit_web::RequestLimitLayer;
 use qubit_web::WebServer;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::time;
 use tower::ServiceExt;
 
 fn config_with(address: &str, shutdown_timeout_ms: u64) -> Config {
@@ -123,13 +130,11 @@ async fn test_configured_http_limits_apply_when_attached_to_a_router_branch() {
 
 #[tokio::test]
 async fn test_configured_http1_buffer_budget_is_applied_by_the_server() {
-    use tokio::io::AsyncReadExt;
-    use tokio::io::AsyncWriteExt;
-    use tokio::net::TcpStream;
-    use tokio::sync::oneshot;
-
+    const BUFFER_BYTES: usize = 8192;
     let mut config = config_with("127.0.0.1:0", 2500);
-    config.set("transport.http1_max_buffer_bytes", 8192u64).unwrap();
+    config
+        .set("transport.http1_max_buffer_bytes", BUFFER_BYTES as u64)
+        .unwrap();
     let options = ConfiguredWeb::from_config(&config).unwrap().into_parts().0;
     let server = WebServer::bind_http(options).await.unwrap();
     let address = server.local_addr();
@@ -140,15 +145,19 @@ async fn test_configured_http1_buffer_budget_is_applied_by_the_server() {
 
     let mut stream = TcpStream::connect(address).await.unwrap();
     let mut request = b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Large: ".to_vec();
-    request.extend(std::iter::repeat_n(b'a', 16 * 1024));
-    request.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+    // Fill the parser buffer with an unfinished header without leaving unread
+    // TCP data.
+    request.resize(BUFFER_BYTES, b'a');
     stream.write_all(&request).await.unwrap();
     let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.unwrap();
-    assert!(!response.is_empty(), "oversized headers must be rejected");
+    time::timeout(Duration::from_secs(3), stream.read_to_end(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
-        !String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200"),
-        "oversized headers must not reach the default route"
+        response.starts_with(b"HTTP/1.1 431 "),
+        "expected an HTTP 431 response, got {:?}",
+        String::from_utf8_lossy(&response)
     );
 
     let _ = shutdown_tx.send(());

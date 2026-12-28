@@ -9,8 +9,6 @@
 
 #[cfg(all(feature = "tls", feature = "ws"))]
 use std::future::pending;
-use std::io::BufRead;
-use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -21,10 +19,6 @@ use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
-#[cfg(all(feature = "tls", feature = "ws"))]
-use std::sync::mpsc::Receiver;
-#[cfg(all(feature = "tls", feature = "ws"))]
-use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use axum::Router;
@@ -402,6 +396,8 @@ async fn wss_echo_once(
         stream.write_all(&frame).await?;
         let mut header = [0; 2];
         stream.read_exact(&mut header).await?;
+        assert_eq!(header[0] & 0x0f, 0x1, "server should echo a text frame");
+        assert_eq!(header[1] & 0x80, 0, "server frame must not be masked");
         let length = match header[1] & 0x7f {
             126 => {
                 let mut length = [0; 2];
@@ -547,9 +543,10 @@ async fn reloadable_tls_keeps_existing_wss_session_and_rotates_new_sessions() {
 
 #[tokio_test]
 async fn test_serves_the_same_router_over_a_real_https_connection() {
-    let rustls = axum_server::tls_rustls::RustlsConfig::from_pem_file(fixture("cert.pem"), fixture("key.pem"))
-        .await
-        .expect("valid test certificate and key");
+    let rustls =
+        axum_server::tls_rustls::RustlsConfig::from_pem_file(fixture("https-h2-cert.pem"), fixture("https-h2-key.pem"))
+            .await
+            .expect("valid test certificate and key");
     let tls = TlsConfig::from_rustls(rustls);
     let server = WebServer::bind_https(ServerOptions::new("127.0.0.1:0".parse().unwrap()), tls)
         .await
@@ -562,7 +559,7 @@ async fn test_serves_the_same_router_over_a_real_https_connection() {
         }),
     );
 
-    let response = spawn_blocking(move || https_get(address)).await.unwrap();
+    let response = https_get(address).await.unwrap();
     let _ = shutdown_tx.send(());
     let report = serving.await.unwrap().expect("HTTPS serve completes");
 
@@ -573,6 +570,7 @@ async fn test_serves_the_same_router_over_a_real_https_connection() {
 
 #[tokio_test]
 async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
+    const BUFFER_BYTES: usize = 8192;
     let handled = Arc::new(Atomic::<usize>::new(0));
     let route_count = Arc::clone(&handled);
     let app = Router::new().route(
@@ -589,7 +587,7 @@ async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
         .await
         .unwrap();
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
-        .with_http1_max_buffer_bytes(8192)
+        .with_http1_max_buffer_bytes(BUFFER_BYTES)
         .unwrap();
     let server = WebServer::bind_https(options, tls).await.unwrap();
     let address = server.local_addr();
@@ -642,12 +640,14 @@ async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
     .await;
     assert!(String::from_utf8_lossy(&small).starts_with("HTTP/1.1 200"));
     let mut large = b"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Large: ".to_vec();
-    large.extend(std::iter::repeat_n(b'a', 16 * 1024));
-    large.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+    // Leave the header unfinished at the parser limit so the peer reads every
+    // sent byte.
+    large.resize(BUFFER_BYTES, b'a');
     let rejected = exchange(&connector, address, large).await;
     assert!(
-        !rejected.is_empty(),
-        "Hyper should close or respond when the parser buffer is exceeded"
+        rejected.starts_with(b"HTTP/1.1 431 "),
+        "expected an HTTP 431 response, got {:?}",
+        String::from_utf8_lossy(&rejected)
     );
     let recovered = exchange(
         &connector,
@@ -674,7 +674,7 @@ async fn test_https_http1_buffer_budget_rejects_large_field_and_recovers() {
 
 #[tokio_test]
 async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts() {
-    let tls = TlsConfig::from_pem_files(fixture("cert.pem"), fixture("key.pem"))
+    let tls = TlsConfig::from_pem_files(fixture("https-h2-cert.pem"), fixture("https-h2-key.pem"))
         .await
         .expect("valid test certificate and key");
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
@@ -717,8 +717,8 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
     assert_eq!(server_hello.first(), Some(&2), "server should send ServerHello first");
 
     let (response_tx, mut response_rx) = oneshot::channel();
-    spawn_blocking(move || {
-        let _ = response_tx.send(https_get(address));
+    spawn(async move {
+        let _ = response_tx.send(https_get(address).await);
     });
     assert!(
         time::timeout(Duration::from_millis(100), &mut response_rx)
@@ -732,7 +732,8 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
     let response = time::timeout(Duration::from_secs(3), &mut response_rx)
         .await
         .expect("second TLS connection should continue after the slow handshake is dropped")
-        .expect("HTTPS client task should send its response");
+        .expect("HTTPS client task should send its response")
+        .expect("second HTTPS request should succeed");
     assert!(response.starts_with("HTTP/1.1 200"), "unexpected response: {response}");
     assert!(response.ends_with("tls-limited"), "unexpected response: {response}");
     assert_eq!(handled.load_seq_cst(), 1);
@@ -744,7 +745,7 @@ async fn test_slow_tls_handshake_holds_transport_capacity_until_handshake_aborts
 #[tokio_test]
 async fn test_tls_handshake_timeout_releases_transport_capacity() {
     let client_hello = capture_tls_client_hello().await;
-    let tls = TlsConfig::from_pem_files(fixture("cert.pem"), fixture("key.pem"))
+    let tls = TlsConfig::from_pem_files(fixture("https-h2-cert.pem"), fixture("https-h2-key.pem"))
         .await
         .expect("valid test certificate and key");
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
@@ -767,8 +768,8 @@ async fn test_tls_handshake_timeout_releases_transport_capacity() {
     read_server_hello(&mut slow_handshake).await;
 
     let (response_tx, mut response_rx) = oneshot::channel();
-    spawn_blocking(move || {
-        let _ = response_tx.send(https_get(address));
+    spawn(async move {
+        let _ = response_tx.send(https_get(address).await);
     });
     let mut remaining_tls_records = Vec::new();
     time::timeout(
@@ -781,7 +782,8 @@ async fn test_tls_handshake_timeout_releases_transport_capacity() {
     let response = time::timeout(Duration::from_secs(5), &mut response_rx)
         .await
         .expect("second HTTPS request should acquire the released transport permit")
-        .expect("HTTPS client task should send its response");
+        .expect("HTTPS client task should send its response")
+        .expect("second HTTPS request should succeed");
     assert!(response.starts_with("HTTP/1.1 200"), "unexpected response: {response}");
     assert!(response.ends_with("tls-timeout-ok"), "unexpected response: {response}");
 
@@ -914,7 +916,7 @@ async fn capture_tls_client_hello() -> Vec<u8> {
 #[cfg(all(feature = "tls", feature = "ws"))]
 #[tokio_test]
 async fn test_serves_a_websocket_echo_over_tls() {
-    let tls = TlsConfig::from_pem_files(fixture("cert.pem"), fixture("key.pem"))
+    let tls = TlsConfig::from_pem_files(fixture("https-h2-cert.pem"), fixture("https-h2-key.pem"))
         .await
         .expect("valid test certificate and key");
     let server = WebServer::bind_https(ServerOptions::new("127.0.0.1:0".parse().unwrap()), tls)
@@ -936,16 +938,18 @@ async fn test_serves_a_websocket_echo_over_tls() {
         let _ = shutdown_rx.await;
     }));
 
-    let echoed = spawn_blocking(move || wss_echo(address)).await.unwrap();
+    let mut websocket = establish_wss(address, loopback_client_config()).await.unwrap();
+    let echoed = wss_echo_once(&mut websocket, b"wss-echo-sentinel").await.unwrap();
+    drop(websocket);
     let _ = shutdown_tx.send(());
     let _ = serving.await.unwrap().expect("WSS serve completes");
-    assert_eq!(echoed, "wss-echo-sentinel");
+    assert_eq!(echoed, b"wss-echo-sentinel");
 }
 
 #[cfg(all(feature = "tls", feature = "ws"))]
 #[tokio_test]
 async fn test_websocket_upgrade_releases_transport_capacity_for_another_https_request() {
-    let tls = TlsConfig::from_pem_files(fixture("cert.pem"), fixture("key.pem"))
+    let tls = TlsConfig::from_pem_files(fixture("https-h2-cert.pem"), fixture("https-h2-key.pem"))
         .await
         .expect("valid test certificate and key");
     let options = ServerOptions::new("127.0.0.1:0".parse().unwrap())
@@ -968,184 +972,41 @@ async fn test_websocket_upgrade_releases_transport_capacity_for_another_https_re
         let _ = shutdown_rx.await;
     }));
 
-    let (ready_tx, ready_rx) = oneshot::channel();
-    let (stop_tx, stop_rx) = channel();
-    let websocket = spawn_blocking(move || wss_open_until_stopped(address, ready_tx, stop_rx));
-    let upgrade_response = time::timeout(Duration::from_secs(2), ready_rx)
-        .await
-        .expect("WebSocket upgrade response should arrive")
-        .expect("WebSocket client task should send the upgrade response");
-    assert!(
-        upgrade_response.starts_with("HTTP/1.1 101"),
-        "unexpected response: {upgrade_response}"
-    );
-
-    let response = spawn_blocking(move || https_get(address)).await.unwrap();
+    let websocket = establish_wss(address, loopback_client_config()).await.unwrap();
+    let response = https_get(address).await.unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "unexpected response: {response}");
     assert!(response.ends_with("after-upgrade"), "unexpected response: {response}");
 
-    stop_tx.send(()).unwrap();
-    websocket.await.unwrap();
+    drop(websocket);
     let _ = shutdown_tx.send(());
     assert!(serving.await.unwrap().unwrap().graceful);
 }
 
-#[cfg(all(feature = "tls", feature = "ws"))]
-fn wss_echo(address: SocketAddr) -> String {
-    let mut child = Command::new("timeout")
-        .args([
-            "5s",
-            "openssl",
-            "s_client",
-            "-connect",
-            &address.to_string(),
-            "-quiet",
-            "-ign_eof",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("openssl is required for the loopback WSS integration test");
-    let mut input = child.stdin.take().unwrap();
-    let output = child.stdout.take().unwrap();
-    let message = b"wss-echo-sentinel";
-    let mask = [0x31_u8, 0x72, 0xa4, 0x0f];
-    let mut frame = vec![0x81, 0x80 | message.len() as u8];
-    frame.extend_from_slice(&mask);
-    frame.extend(message.iter().enumerate().map(|(index, byte)| *byte ^ mask[index % 4]));
-    write!(
-        input,
-        "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+fn loopback_client_config() -> Arc<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(certificate_der(fixture("https-h2-cert.pem"))).unwrap();
+    Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("AWS-LC should support rustls safe default protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     )
-    .unwrap();
-    input.write_all(&frame).unwrap();
-
-    let mut reader = BufReader::new(output);
-    let mut line = String::new();
-    let mut response = String::new();
-    while reader.read_line(&mut line).unwrap() > 0 {
-        response.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-        line.clear();
-    }
-    assert!(
-        response.starts_with("HTTP/1.1 101"),
-        "unexpected WSS response: {response}"
-    );
-    let mut header = [0_u8; 2];
-    reader.read_exact(&mut header).unwrap();
-    assert_eq!(header[0] & 0x0f, 0x1, "server should echo a text frame");
-    assert_eq!(header[1] & 0x80, 0, "server frame must not be masked");
-    let length = match header[1] & 0x7f {
-        126 => {
-            let mut extended = [0_u8; 2];
-            reader.read_exact(&mut extended).unwrap();
-            u16::from_be_bytes(extended) as usize
-        }
-        127 => {
-            let mut extended = [0_u8; 8];
-            reader.read_exact(&mut extended).unwrap();
-            u64::from_be_bytes(extended) as usize
-        }
-        length => length as usize,
-    };
-    let mut payload = vec![0; length];
-    reader.read_exact(&mut payload).unwrap();
-    let _ = child.kill();
-    let _ = child.wait();
-    String::from_utf8(payload).unwrap()
 }
 
-fn https_get(address: SocketAddr) -> String {
-    https_request(address, "/health")
-}
-
-fn https_request(address: SocketAddr, path: &str) -> String {
-    let mut child = Command::new("timeout")
-        .args([
-            "5s",
-            "openssl",
-            "s_client",
-            "-connect",
-            &address.to_string(),
-            "-quiet",
-            "-ign_eof",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("openssl is required for the loopback TLS integration test");
-    let mut input = child.stdin.take().unwrap();
-    let output = child.stdout.take().unwrap();
-    write!(
-        input,
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap();
-    drop(input);
-
-    let mut response = String::new();
-    let mut reader = BufReader::new(output);
-    let mut line = String::new();
-    while reader.read_line(&mut line).unwrap() > 0 {
-        response.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-        line.clear();
-    }
-    let mut body = String::new();
-    let _ = reader.read_to_string(&mut body);
-    response.push_str(&body);
-    let _ = child.kill();
-    let _ = child.wait();
-    response
-}
-
-#[cfg(all(feature = "tls", feature = "ws"))]
-fn wss_open_until_stopped(address: SocketAddr, ready: oneshot::Sender<String>, stop: Receiver<()>) {
-    let mut child = Command::new("timeout")
-        .args([
-            "5s",
-            "openssl",
-            "s_client",
-            "-connect",
-            &address.to_string(),
-            "-quiet",
-            "-ign_eof",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("openssl is required for the loopback WSS integration test");
-    let mut input = child.stdin.take().unwrap();
-    let output = child.stdout.take().unwrap();
-    write!(
-        input,
-        "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-    )
-    .unwrap();
-    let mut reader = BufReader::new(output);
-    let mut line = String::new();
-    let mut response = String::new();
-    while reader.read_line(&mut line).unwrap() > 0 {
-        response.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-        line.clear();
-    }
-    let _ = ready.send(response);
-    let _ = stop.recv_timeout(Duration::from_secs(5));
-    drop(reader);
-    drop(input);
-    let _ = child.kill();
-    let _ = child.wait();
+async fn https_get(address: SocketAddr) -> Result<String, TestError> {
+    time::timeout(Duration::from_secs(5), async {
+        let tcp = TokioTcpStream::connect(address).await?;
+        let name = rustls::pki_types::ServerName::try_from("localhost")?;
+        let mut stream = TlsConnector::from(loopback_client_config()).connect(name, tcp).await?;
+        stream
+            .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await?;
+        Ok(response)
+    })
+    .await?
 }
 
 #[tokio_test]
