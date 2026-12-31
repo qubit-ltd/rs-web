@@ -1,6 +1,6 @@
 # Running an HTTP service with bounded streams
 
-This guide is for Rust service developers using `qubit-web` 0.4 (Rust 1.100.1 or newer). It follows one service that accepts a bounded JSON prompt request, streams progress over SSE, optionally echoes a WebSocket, and shuts down under host control. The prompt and token are demonstration data; the example does not run an agent and its token is not production authentication.
+This guide is for Rust service developers using `qubit-web` `^0.5` (Rust 1.100.1 or newer). It follows one service that accepts a bounded JSON prompt request, streams progress over SSE, optionally echoes a WebSocket, and shuts down under host control. The prompt and token are demonstration data; the example does not run an agent and its token is not production authentication.
 
 Start with the [English README](../README.md) for project scope and feature selection. The [Chinese README](../README.zh_CN.md) and [Chinese guide](user_guide.zh_CN.md) are also available. This guide covers operational setup. Public API details are in [docs.rs](https://docs.rs/qubit-web) and crate Rustdoc.
 
@@ -12,7 +12,7 @@ The portable `prompt_stream` scenario imports Axum, `futures-core`, Serde, Tokio
 [dependencies]
 axum = "0.8"
 futures-core = "0.3"
-qubit-web = { version = "0.4", features = ["json", "ws"] }
+qubit-web = { version = "^0.5", features = ["json", "ws"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 ```

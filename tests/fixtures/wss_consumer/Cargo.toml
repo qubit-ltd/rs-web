@@ -7,7 +7,7 @@ edition = "2024"
 
 [dependencies]
 qubit-atomic = "^0.19"
-qubit-web = { default-features = false, features = ["ws", "tls"] , version = "^0.4", path = "../../../" }
+qubit-web = { default-features = false, features = ["ws", "tls"] , version = "^0.5", path = "../../../" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 futures-util = { version = "0.3", features = ["sink"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "sync", "time"] }
