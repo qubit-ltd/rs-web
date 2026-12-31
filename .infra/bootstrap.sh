@@ -105,6 +105,30 @@ else
     }
     shared_root="$cache_root/sources/rs-infra-tools/$manager_revision"
     lock="$cache_root/locks/manager-$manager_revision.lock"
+    manager_source_ready="$cache_root/sources/rs-infra-tools/$manager_revision.ready"
+    manager_lock_owned=false
+    manager_source_verified=false
+    manager_cache_path_ready=false
+    manager_cache_is_ready() {
+        [[ -f "$manager_source_ready" ]] || return 1
+        if [[ "$manager_source_verified" != true ]]; then
+            [[ "$(git -C "$shared_root" rev-parse HEAD 2>/dev/null)" == "$manager_revision" ]] || return 1
+            manager_cached_status=$(git -C "$shared_root" status --porcelain --untracked-files=all 2>/dev/null) || return 1
+            [[ -z "$manager_cached_status" ]] || return 1
+            manager_source_verified=true
+        fi
+        if [[ "$bootstrap_update" == true ]]; then
+            return 0
+        fi
+        if [[ "$manager_cache_path_ready" != true ]]; then
+            select_manager_toolchain
+            manager_host=$(env "${manager_toolchain_env[@]}" rustc -vV | awk '/^host:/ { print $2 }')
+            manager_version=$(env "${manager_toolchain_env[@]}" rustc --version | tr ' /' '__')
+            manager_bin="$cache_root/tools/rs-infra-tools/$manager_revision/$manager_host/$manager_version/bin/rs-infra-tools"
+            manager_cache_path_ready=true
+        fi
+        [[ -x "$manager_bin" ]]
+    }
     lock_timeout_seconds=${RS_INFRA_BOOTSTRAP_LOCK_TIMEOUT_SECONDS-600}
     [[ "$lock_timeout_seconds" =~ ^[0-9]+$ ]] || {
         echo "error: invalid bootstrap lock timeout '$lock_timeout_seconds' (expected 1-86400 seconds); lock: $lock" >&2
@@ -124,15 +148,21 @@ else
     }
     handle_lock_signal() {
         local signal_name=$1 exit_status=$2
-        trap - EXIT
         trap '' TERM INT HUP
-        echo "error: bootstrap received $signal_name; preserving manager lock at $lock. Confirm this bootstrap and its cache-writing child processes have stopped before removing the lock directory and retrying." >&2
+        echo "error: bootstrap received $signal_name; waiting for cache-writing child processes before releasing manager lock at $lock." >&2
         exit "$exit_status"
     }
     lock_started_at=$SECONDS
     while true; do
+        if manager_cache_is_ready; then
+            break
+        fi
         if lock_error=$(mkdir "$lock" 2>&1); then
-            cleanup_lock() { rm -rf -- "$lock"; }
+            manager_lock_owned=true
+            cleanup_lock() {
+                rm -f -- "$lock/pid"
+                rmdir -- "$lock"
+            }
             trap cleanup_lock EXIT
             trap 'handle_lock_signal TERM 143' TERM
             trap 'handle_lock_signal INT 130' INT
@@ -144,8 +174,11 @@ else
             break
         fi
         if [[ -e "$lock" || -L "$lock" ]] && [[ ! -d "$lock" ]]; then
-            echo "error: bootstrap lock path exists and is not a directory; lock: $lock" >&2
-            exit 1
+            sleep 0.01
+            if [[ -e "$lock" || -L "$lock" ]] && [[ ! -d "$lock" ]]; then
+                echo "error: bootstrap lock path exists and is not a directory; lock: $lock" >&2
+                exit 1
+            fi
         fi
         if (( SECONDS - lock_started_at >= lock_timeout_seconds )); then
             if [[ -f "$lock/pid" && ! -L "$lock/pid" ]]; then
@@ -158,9 +191,10 @@ else
             [[ -z "$lock_error" ]] || echo "last mkdir error: $lock_error" >&2
             exit 1
         fi
-        sleep 1
+        sleep 0.05
     done
 
+    if [[ "$manager_lock_owned" == true ]]; then
     if [[ ! -e "$shared_root" ]]; then
         mkdir -p "$(dirname "$shared_root")"
         git init "$shared_root" >/dev/null
@@ -193,6 +227,11 @@ else
     [[ "$(git -C "$shared_root" rev-parse HEAD)" == "$manager_revision" ]] || {
         echo "error: cached rs-infra-tools checkout does not match $manager_revision" >&2; exit 1;
     }
+    if [[ ! -f "$manager_source_ready" ]]; then
+        manager_source_ready_tmp="$manager_source_ready.tmp.$$"
+        printf '%s\n' "$manager_revision" > "$manager_source_ready_tmp"
+        mv "$manager_source_ready_tmp" "$manager_source_ready"
+    fi
     if [[ "$bootstrap_update" == false ]]; then
         select_manager_toolchain
         manager_host=$(env "${manager_toolchain_env[@]}" rustc -vV | awk '/^host:/ { print $2 }')
@@ -212,6 +251,7 @@ else
     fi
     cleanup_lock
     trap - EXIT TERM INT HUP
+    fi
 fi
 
 export RS_INFRA_PROJECT_ROOT="$project_root"
